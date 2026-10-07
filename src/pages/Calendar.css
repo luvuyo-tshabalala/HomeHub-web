@@ -75,7 +75,7 @@
   }
 }
 
-/* Cards & Elevated Containers */
+/* Cards & Containers */
 .surface-card {
   background-color: #FFFFFF; /* Surface & Cards */
   border-radius: 8px;
@@ -92,6 +92,28 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.month-navigation {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.nav-button {
+  background-color: #FAFAFA;
+  border: 1px solid #E0E0E0;
+  border-radius: 6px;
+  color: #212121;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.nav-button:hover {
+  background-color: #F0F0F0;
 }
 
 /* Shared Family Calendar Grid */
@@ -114,13 +136,28 @@
 }
 
 .calendar-day {
-  background-color: #FAFAFA; /* Input Fill backdrop for days */
+  background-color: #FAFAFA; /* Input Fill backdrop */
   border: 1px solid #E0E0E0;
   border-radius: 6px;
-  min-height: 90px;
+  min-height: 95px;
   padding: 6px;
   display: flex;
   flex-direction: column;
+  transition: border-color 0.2s ease;
+  cursor: pointer;
+}
+
+.calendar-day:hover {
+  border-color: #42A5F5; /* Secondary / Info Sky Blue Highlight */
+}
+
+.calendar-day.other-month {
+  background-color: #F5F5F5;
+  opacity: 0.5;
+}
+
+.calendar-day.selected {
+  border: 2px solid #2E7D32; /* Primary Brand Green */
 }
 
 .day-number {
@@ -197,18 +234,18 @@
 }
 
 .badge.info {
-  background-color: #42A5F5; /* Secondary / Info */
+  background-color: #42A5F5;
 }
 
 .badge.warning {
-  background-color: #FB8C00; /* Accent / Urgency */
+  background-color: #FB8C00;
 }
 
 .badge.success {
-  background-color: #2E7D32; /* Primary Brand */
+  background-color: #2E7D32;
 }
 
-/* Action Buttons */
+/* Buttons */
 .primary-button {
   background-color: #2E7D32; /* Primary Brand Emerald Green */
   color: #FFFFFF;
@@ -230,12 +267,87 @@
   color: #212121;
   border: 1px solid #E0E0E0;
   border-radius: 6px;
-  padding: 6px 12px;
-  font-size: 12px;
+  padding: 8px 14px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
 
 .secondary-button:hover {
   background-color: #F0F0F0;
+}
+
+/* Modal Styling */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.modal-container {
+  background-color: #FFFFFF; /* Surface Card */
+  border-radius: 8px;
+  border: 1px solid #E0E0E0;
+  width: 100%;
+  max-width: 440px;
+  padding: 24px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.modal-title {
+  color: #212121;
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.form-group {
+  margin-bottom: 16px;
+}
+
+.form-label {
+  display: block;
+  color: #212121;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.form-input,
+.form-select {
+  width: 100%;
+  padding: 10px 12px;
+  background-color: #FAFAFA; /* Input Fill */
+  border: 1px solid #E0E0E0; /* Neutral Border */
+  border-radius: 6px;
+  color: #212121;
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.form-input:focus,
+.form-select:focus {
+  outline: none;
+  border-color: #2E7D32;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
 }
