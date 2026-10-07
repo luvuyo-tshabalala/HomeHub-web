@@ -5,14 +5,17 @@ export default function Calendar() {
   const [currentDate, setCurrentDate] = useState(new Date(2026, 9, 1)); // Oct 2026 default
   const [selectedDateKey, setSelectedDateKey] = useState('2026-10-06');
   const [activeTab, setActiveTab] = useState('month');
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  
+  // Modals state
+  const [isEventModalOpen, setIsEventModalOpen] = useState(false);
+  const [isMealModalOpen, setIsMealModalOpen] = useState(false);
 
-  // New Event Form State
+  // New Event State
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDate, setNewEventDate] = useState('2026-10-15');
   const [newEventType, setNewEventType] = useState('info');
 
-  // Dynamic Store for Events Keyed by 'YYYY-MM-DD'
+  // Dynamic Saved Events Store Keyed by YYYY-MM-DD
   const [events, setEvents] = useState({
     '2026-10-04': [{ title: 'Pediatric Visit', type: 'urgent' }],
     '2026-10-12': [{ title: 'Soccer Practice', type: 'info' }],
@@ -22,16 +25,22 @@ export default function Calendar() {
     '2026-11-26': [{ title: 'Thanksgiving Meal', type: 'success' }]
   });
 
-  // Weekly Meal Schedule Data
-  const weeklyMeals = [
-    { day: 'Monday', meal: 'Grilled Chicken Salad', chef: 'Thabang', status: 'Planned', type: 'info' },
-    { day: 'Tuesday', meal: 'Spaghetti Bolognese', chef: 'Lee', status: 'Prep Ready', type: 'success' },
-    { day: 'Wednesday', meal: 'Vegetable Stir-fry', chef: 'Sarah', status: 'Missing Ingredients', type: 'warning' },
-    { day: 'Thursday', meal: 'Taco Night', chef: 'Thabang', status: 'Planned', type: 'info' },
-    { day: 'Friday', meal: 'Homemade Pizza', chef: 'Family', status: 'Planned', type: 'info' },
-    { day: 'Saturday', meal: 'BBQ Ribs & Sides', chef: 'Lee', status: 'Planned', type: 'info' },
-    { day: 'Sunday', meal: 'Roast Dinner', chef: 'Sarah', status: 'Planned', type: 'info' }
-  ];
+  // Dynamic Weekly Meals State
+  const [weeklyMeals, setWeeklyMeals] = useState([
+    { id: 0, day: 'Monday', meal: 'Grilled Chicken Salad', chef: 'Thabang', status: 'Planned', type: 'info' },
+    { id: 1, day: 'Tuesday', meal: 'Spaghetti Bolognese', chef: 'Lee', status: 'Prep Ready', type: 'success' },
+    { id: 2, day: 'Wednesday', meal: 'Vegetable Stir-fry', chef: 'Sarah', status: 'Missing Ingredients', type: 'warning' },
+    { id: 3, day: 'Thursday', meal: 'Taco Night', chef: 'Thabang', status: 'Planned', type: 'info' },
+    { id: 4, day: 'Friday', meal: 'Homemade Pizza', chef: 'Family', status: 'Planned', type: 'info' },
+    { id: 5, day: 'Saturday', meal: 'BBQ Ribs & Sides', chef: 'Lee', status: 'Planned', type: 'info' },
+    { id: 6, day: 'Sunday', meal: 'Roast Dinner', chef: 'Sarah', status: 'Planned', type: 'info' }
+  ]);
+
+  // Selected Meal for Editing State
+  const [selectedMealIndex, setSelectedMealIndex] = useState(0);
+  const [editMealTitle, setEditMealTitle] = useState('');
+  const [editMealChef, setEditMealChef] = useState('');
+  const [editMealStatus, setEditMealStatus] = useState('Planned');
 
   // Month Navigation Handlers
   const handlePrevMonth = () => {
@@ -53,7 +62,7 @@ export default function Calendar() {
 
   const gridCells = [];
 
-  // Previous month filler days
+  // Fill in previous month's trailing days
   for (let i = firstDayOfMonth - 1; i >= 0; i--) {
     gridCells.push({
       dayNumber: prevMonthDays - i,
@@ -62,7 +71,7 @@ export default function Calendar() {
     });
   }
 
-  // Current month days
+  // Fill in current month days
   for (let day = 1; day <= totalDaysInMonth; day++) {
     const formattedMonth = String(month + 1).padStart(2, '0');
     const formattedDay = String(day).padStart(2, '0');
@@ -75,7 +84,7 @@ export default function Calendar() {
     });
   }
 
-  // Next month filler days (fill to 35 cells)
+  // Fill in next month's leading days
   const remainingCells = 35 - gridCells.length;
   for (let day = 1; day <= (remainingCells < 0 ? remainingCells + 7 : remainingCells); day++) {
     gridCells.push({
@@ -85,7 +94,7 @@ export default function Calendar() {
     });
   }
 
-  // Handle Event Creation
+  // Add Event Handler
   const handleAddEventSubmit = (e) => {
     e.preventDefault();
     if (!newEventTitle || !newEventDate) return;
@@ -96,7 +105,37 @@ export default function Calendar() {
     }));
 
     setNewEventTitle('');
-    setIsModalOpen(false);
+    setIsEventModalOpen(false);
+  };
+
+  // Open Edit Meal Modal
+  const openMealEditModal = (index) => {
+    setSelectedMealIndex(index);
+    setEditMealTitle(weeklyMeals[index].meal);
+    setEditMealChef(weeklyMeals[index].chef);
+    setEditMealStatus(weeklyMeals[index].status);
+    setIsMealModalOpen(true);
+  };
+
+  // Save Edited Meal Handler
+  const handleSaveMealSubmit = (e) => {
+    e.preventDefault();
+
+    let badgeType = 'info';
+    if (editMealStatus === 'Prep Ready') badgeType = 'success';
+    if (editMealStatus === 'Missing Ingredients') badgeType = 'warning';
+
+    const updated = [...weeklyMeals];
+    updated[selectedMealIndex] = {
+      ...updated[selectedMealIndex],
+      meal: editMealTitle,
+      chef: editMealChef,
+      status: editMealStatus,
+      type: badgeType
+    };
+
+    setWeeklyMeals(updated);
+    setIsMealModalOpen(false);
   };
 
   return (
@@ -139,7 +178,7 @@ export default function Calendar() {
                 <span>{monthName} {year}</span>
                 <button className="nav-button" onClick={handleNextMonth}>Next &rarr;</button>
               </div>
-              <button className="primary-button" onClick={() => setIsModalOpen(true)}>
+              <button className="primary-button" onClick={() => setIsEventModalOpen(true)}>
                 + Add Event
               </button>
             </div>
@@ -184,22 +223,32 @@ export default function Calendar() {
           <section className="surface-card">
             <div className="card-title">
               <span>Weekly Meals</span>
-              <span className="badge info">7 Days Set</span>
+              <span className="badge info">{weeklyMeals.length} Days Set</span>
             </div>
 
             <div className="meal-list">
               {weeklyMeals.map((item, index) => (
-                <div key={index} className="meal-row">
-                  <div>
-                    <div className="meal-day">{item.day}</div>
-                    <div className="meal-title">{item.meal}</div>
+                <div key={item.id} className="meal-row">
+                  <div className="meal-info">
+                    <span className="meal-day">{item.day}</span>
+                    <span className="meal-title">{item.meal}</span>
+                    <span className="meal-chef">Assigned: {item.chef}</span>
                   </div>
-                  <span className={`badge ${item.type}`}>{item.status}</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                    <span className={`badge ${item.type}`}>{item.status}</span>
+                    <button className="edit-btn" onClick={() => openMealEditModal(index)}>
+                      Edit
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
 
-            <button className="secondary-button" style={{ width: '100%', marginTop: '16px' }}>
+            <button
+              className="secondary-button"
+              style={{ width: '100%', marginTop: '16px' }}
+              onClick={() => openMealEditModal(0)}
+            >
               Edit Meal Schedule
             </button>
           </section>
@@ -209,12 +258,10 @@ export default function Calendar() {
       </div>
 
       {/* Add Event Modal */}
-      {isModalOpen && (
+      {isEventModalOpen && (
         <div className="modal-overlay">
           <div className="modal-container">
-            <div className="modal-header">
-              <h2 className="modal-title">Add Family Event</h2>
-            </div>
+            <h2 className="modal-title">Add Family Event</h2>
             <form onSubmit={handleAddEventSubmit}>
               <div className="form-group">
                 <label className="form-label">Event Title</label>
@@ -256,7 +303,7 @@ export default function Calendar() {
                 <button
                   type="button"
                   className="secondary-button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => setIsEventModalOpen(false)}
                 >
                   Cancel
                 </button>
@@ -268,6 +315,80 @@ export default function Calendar() {
           </div>
         </div>
       )}
+
+      {/* Edit Meal Modal */}
+      {isMealModalOpen && (
+        <div className="modal-overlay">
+          <div className="modal-container">
+            <h2 className="modal-title">Edit Meal - {weeklyMeals[selectedMealIndex].day}</h2>
+            <form onSubmit={handleSaveMealSubmit}>
+              <div className="form-group">
+                <label className="form-label">Day</label>
+                <select
+                  className="form-select"
+                  value={selectedMealIndex}
+                  onChange={(e) => openMealEditModal(Number(e.target.value))}
+                >
+                  {weeklyMeals.map((m, idx) => (
+                    <option key={m.id} value={idx}>{m.day}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Meal Name / Dish</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g., Spaghetti Bolognese"
+                  value={editMealTitle}
+                  onChange={(e) => setEditMealTitle(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Assigned Chef / Family Member</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g., Thabang"
+                  value={editMealChef}
+                  onChange={(e) => setEditMealChef(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Status</label>
+                <select
+                  className="form-select"
+                  value={editMealStatus}
+                  onChange={(e) => setEditMealStatus(e.target.value)}
+                >
+                  <option value="Planned">Planned (Sky Blue)</option>
+                  <option value="Prep Ready">Prep Ready (Emerald Green)</option>
+                  <option value="Missing Ingredients">Missing Ingredients (Warm Orange)</option>
+                </select>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setIsMealModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="primary-button">
+                  Update Meal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

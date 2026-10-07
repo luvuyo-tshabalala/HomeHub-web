@@ -38,7 +38,7 @@
 /* View Switcher Controls */
 .view-toggle {
   display: flex;
-  background-color: #FAFAFA; /* Input Fill background */
+  background-color: #FAFAFA; /* Input Fill */
   border: 1px solid #E0E0E0; /* Neutral Border */
   border-radius: 8px;
   padding: 4px;
@@ -71,11 +71,11 @@
 
 @media (max-width: 900px) {
   .main-layout {
-    grid-template-columns: 1fr; /* Stack vertically on small tablets */
+    grid-template-columns: 1fr; /* Stack vertically on small screens */
   }
 }
 
-/* Cards & Containers */
+/* Cards & Surfaces */
 .surface-card {
   background-color: #FFFFFF; /* Surface & Cards */
   border-radius: 8px;
@@ -116,7 +116,7 @@
   background-color: #F0F0F0;
 }
 
-/* Shared Family Calendar Grid */
+/* Calendar Grid */
 .calendar-grid-header {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -145,6 +145,7 @@
   flex-direction: column;
   transition: border-color 0.2s ease;
   cursor: pointer;
+  overflow-y: auto;
 }
 
 .calendar-day:hover {
@@ -157,7 +158,7 @@
 }
 
 .calendar-day.selected {
-  border: 2px solid #2E7D32; /* Primary Brand Green */
+  border: 2px solid #2E7D32; /* Primary Emerald Green Highlight */
 }
 
 .day-number {
@@ -168,12 +169,12 @@
 }
 
 .day-number.today {
-  color: #2E7D32; /* Primary Emerald Green for Today */
+  color: #2E7D32;
 }
 
-/* Calendar Event Pills */
+/* Dynamic Event Badges on Calendar */
 .event-pill {
-  background-color: #42A5F5; /* Secondary / Info Sky Blue */
+  background-color: #42A5F5; /* Secondary Sky Blue */
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 600;
@@ -186,14 +187,14 @@
 }
 
 .event-pill.urgent {
-  background-color: #FB8C00; /* Accent / Urgency Orange */
+  background-color: #FB8C00; /* Warm Orange */
 }
 
 .event-pill.success {
-  background-color: #2E7D32; /* Primary Brand Green */
+  background-color: #2E7D32; /* Emerald Green */
 }
 
-/* Weekly Meal Planner Styles */
+/* Meal Planner Section */
 .meal-list {
   display: flex;
   flex-direction: column;
@@ -208,27 +209,39 @@
   background-color: #FAFAFA;
   border: 1px solid #E0E0E0;
   border-radius: 6px;
+  gap: 8px;
+}
+
+.meal-info {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
 }
 
 .meal-day {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   color: #212121;
-  width: 90px;
 }
 
 .meal-title {
   font-size: 14px;
-  color: #757575;
-  flex-grow: 1;
+  color: #212121;
+  font-weight: 500;
+  margin-top: 2px;
 }
 
-/* Badges */
+.meal-chef {
+  font-size: 12px;
+  color: #757575;
+}
+
+/* Status Badges */
 .badge {
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 600;
-  padding: 3px 8px;
+  padding: 4px 8px;
   border-radius: 4px;
   text-transform: uppercase;
 }
@@ -277,7 +290,21 @@
   background-color: #F0F0F0;
 }
 
-/* Modal Styling */
+.edit-btn {
+  background: transparent;
+  border: none;
+  color: #42A5F5;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 4px;
+}
+
+.edit-btn:hover {
+  text-decoration: underline;
+}
+
+/* Modal Overlay & Card Container */
 .modal-overlay {
   position: fixed;
   top: 0;
@@ -301,18 +328,11 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
-.modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-}
-
 .modal-title {
   color: #212121;
   font-size: 20px;
   font-weight: 700;
-  margin: 0;
+  margin: 0 0 16px 0;
 }
 
 .form-group {
