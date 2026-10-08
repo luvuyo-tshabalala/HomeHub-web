@@ -1,0 +1,384 @@
+/* Container & Layout */
+.chores-container {
+  padding: 24px;
+  background-color: #F5F5F5;
+  min-height: 100vh;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* Header Section */
+.chores-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.chores-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: #212121;
+  margin: 0;
+}
+
+.chores-subtitle {
+  font-size: 14px;
+  color: #757575;
+  margin-top: 4px;
+  margin-bottom: 0;
+}
+
+/* Buttons */
+.btn-primary {
+  background-color: #2E7D32;
+  color: #FFFFFF;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  transition: background-color 0.2s ease;
+}
+
+.btn-primary:hover {
+  background-color: #1B5E20;
+}
+
+.btn-secondary {
+  background-color: #FAFAFA;
+  color: #212121;
+  border: 1px solid #E0E0E0;
+  border-radius: 8px;
+  padding: 10px 16px;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background-color 0.2s ease;
+}
+
+.btn-secondary:hover {
+  background-color: #EEEEEE;
+}
+
+.btn-icon {
+  margin-right: 6px;
+}
+
+/* Reward Points Card */
+.reward-card {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  padding: 20px;
+  border: 1px solid #E0E0E0;
+  margin-bottom: 24px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
+}
+
+.reward-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.reward-icon-badge {
+  background-color: #E8F5E9;
+  padding: 10px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reward-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #212121;
+  margin: 0;
+}
+
+.reward-subtitle {
+  font-size: 13px;
+  color: #757575;
+  margin: 0;
+}
+
+.reward-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+}
+
+.stat-box {
+  background-color: #FAFAFA;
+  border: 1px solid #E0E0E0;
+  border-radius: 8px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stat-box-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stat-label {
+  font-size: 13px;
+  color: #757575;
+  font-weight: 500;
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: #2E7D32;
+}
+
+.stat-value.pending {
+  color: #42A5F5;
+}
+
+/* Filter Toolbar */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.filter-label-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #757575;
+}
+
+.filter-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.filter-chips {
+  display: flex;
+  gap: 8px;
+}
+
+.filter-chip {
+  background-color: #FFFFFF;
+  border: 1px solid #E0E0E0;
+  color: #757575;
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 13px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.filter-chip.active {
+  background-color: #2E7D32;
+  color: #FFFFFF;
+  border-color: #2E7D32;
+}
+
+/* Chores List & Cards */
+.chore-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chore-card {
+  background-color: #FFFFFF;
+  border-radius: 10px;
+  border: 1px solid #E0E0E0;
+  padding: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+}
+
+.chore-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.icon-toggle-button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+}
+
+.chore-task-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  color: #212121;
+}
+
+.chore-task-title.completed {
+  text-decoration: line-through;
+  color: #757575;
+}
+
+.chore-meta {
+  display: flex;
+  gap: 16px;
+  margin-top: 4px;
+}
+
+.meta-item {
+  font-size: 12px;
+  color: #757575;
+  display: flex;
+  align-items: center;
+}
+
+.meta-icon {
+  margin-right: 4px;
+}
+
+.meta-icon.urgent {
+  color: #FB8C00;
+}
+
+.chore-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.status-badge {
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid #E0E0E0;
+  background-color: #FAFAFA;
+  color: #757575;
+}
+
+.status-badge.completed {
+  background-color: #E8F5E9;
+  color: #2E7D32;
+  border-color: #A5D6A7;
+}
+
+.status-badge.in-progress {
+  background-color: #FFF3E0;
+  color: #FB8C00;
+  border-color: #FFE0B2;
+}
+
+.points-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background-color: #FFF8E1;
+  color: #FB8C00;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid #FFE0B2;
+}
+
+.empty-state {
+  background-color: #FFFFFF;
+  padding: 32px;
+  text-align: center;
+  border-radius: 10px;
+  border: 1px dashed #E0E0E0;
+}
+
+.empty-state-text {
+  margin: 0;
+  color: #757575;
+}
+
+/* Modal Styling */
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.4);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+.modal-content {
+  background-color: #FFFFFF;
+  border-radius: 12px;
+  width: 100%;
+  max-width: 480px;
+  padding: 24px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+}
+
+.modal-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #212121;
+  margin-bottom: 16px;
+  margin-top: 0;
+}
+
+.form-group {
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-group.flex-1 {
+  flex: 1;
+}
+
+.form-row {
+  display: flex;
+  gap: 12px;
+}
+
+.form-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #212121;
+}
+
+.form-input {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid #E0E0E0;
+  background-color: #FAFAFA;
+  font-size: 14px;
+  outline: none;
+}
+
+.form-input:focus {
+  border-color: #2E7D32;
+  background-color: #FFFFFF;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 20px;
+}
