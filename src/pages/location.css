@@ -18,21 +18,21 @@
 }
 
 .location-heading {
-  color: #212121; /* Dark Grey Typography */
+  color: #212121; /* High-contrast Dark Grey */
   font-size: 28px;
   font-weight: 700;
   margin: 0 0 8px 0;
 }
 
 .location-subheading {
-  color: #757575; /* Medium Grey Typography */
+  color: #757575; /* Secondary Medium Grey */
   font-size: 16px;
   margin: 0;
 }
 
 /* Cards & Surfaces */
 .location-card {
-  background-color: #FFFFFF; /* Surface & Cards */
+  background-color: #FFFFFF; /* Surface Card */
   border-radius: 8px;
   border: 1px solid #E0E0E0; /* Neutral Border */
   padding: 24px;
@@ -53,7 +53,7 @@
   line-height: 1.4;
 }
 
-/* Buttons */
+/* Actions & Buttons */
 .action-row {
   display: flex;
   align-items: center;
@@ -108,55 +108,44 @@
 }
 
 .status-banner.success {
-  background-color: #2E7D32; /* Primary Brand */
+  background-color: #2E7D32; /* Emerald Green */
 }
 
 .status-banner.warning {
-  background-color: #FB8C00; /* Accent / Urgency */
+  background-color: #FB8C00; /* Warm Orange Urgency */
 }
 
-/* Health Vault Section */
-.section-margin {
-  margin-top: 32px;
+/* Live Location Display Box */
+.location-details-box {
+  margin-top: 20px;
+  padding: 16px;
+  background-color: #FAFAFA; /* Input Fill Backdrop */
+  border: 1px solid #E0E0E0;
+  border-radius: 6px;
 }
 
-.section-header {
+.detail-header {
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.info-badge {
-  background-color: #42A5F5; /* Secondary / Info Sky Blue */
-  color: #FFFFFF;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 12px;
-}
-
-/* Grid Layout for Tablet and Desktop */
-.grid-container {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 20px;
-}
-
-.vault-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
   margin-bottom: 8px;
 }
 
-.vault-title {
+.location-address {
   color: #212121;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  margin: 0;
+  margin: 8px 0;
+  line-height: 1.4;
 }
 
+.coords-row {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+/* Badges & Meta Text */
 .badge {
   color: #FFFFFF;
   font-size: 11px;
@@ -166,24 +155,16 @@
   text-transform: uppercase;
 }
 
+.badge.success {
+  background-color: #2E7D32;
+}
+
 .badge.info {
-  background-color: #42A5F5; /* Secondary / Info */
+  background-color: #42A5F5;
 }
 
 .badge.warning {
-  background-color: #FB8C00; /* Accent / Urgency */
-}
-
-.badge.success {
-  background-color: #2E7D32; /* Primary Brand */
-}
-
-.vault-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-top: 16px;
-  border-top: 1px solid #E0E0E0;
+  background-color: #FB8C00;
 }
 
 .meta-text {
