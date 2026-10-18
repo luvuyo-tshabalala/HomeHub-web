@@ -1,12 +1,17 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { signInWithEmailAndPassword } from 'firebase/auth';
-import { auth } from '../firebase/firebaseConfig';
-import { Mail, Lock, Eye, EyeOff, LogIn, AlertCircle } from 'lucide-react';
-import './Login.css';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { auth, db } from '../firebase/firebaseConfig';
+import { Mail, Lock, Eye, EyeOff, LogIn } from 'lucide-react';
+import AuthLayout from '../components/AuthLayout';
+import FormInput from '../components/FormInput';
+import { useToast } from '../context/ToastContext';
 
 export default function Login() {
   const navigate = useNavigate();
+  const { showSuccess, showError } = useToast();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -14,144 +19,159 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const validateForm = () => {
-    const trimmedEmail = email.trim();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    if (!trimmedEmail || !password) {
-      setError('Please fill in both email and password.');
-      return false;
-    }
-    if (!emailRegex.test(trimmedEmail)) {
-      setError('Please provide a valid email address.');
-      return false;
-    }
-    if (password.length < 6) {
-      setError('Password must contain at least 6 characters.');
-      return false;
-    }
-    return true;
-  };
-
   const handleLogin = async (e) => {
     e.preventDefault();
     setError('');
 
-    if (!validateForm()) return;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setError('Please provide both your email address and password.');
+      return;
+    }
 
     setLoading(true);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
-      // Redirect to the default dashboard / chores view upon success
-      navigate('/chores');
-    } catch (err) {
-      switch (err.code) {
-        case 'auth/user-not-found':
-        case 'auth/wrong-password':
-        case 'auth/invalid-credential':
-          setError('Invalid email or password. Please verify your credentials.');
-          break;
-        case 'auth/too-many-requests':
-          setError('Too many unsuccessful attempts. Access temporarily restricted.');
-          break;
-        case 'auth/user-disabled':
-          setError('This account has been deactivated.');
-          break;
-        default:
-          setError(err.message || 'Failed to authenticate. Please try again.');
+      const userCredential = await signInWithEmailAndPassword(auth, trimmedEmail, password);
+      const user = userCredential.user;
+
+      const userDocRef = doc(db, 'users', user.uid);
+      const userDocSnap = await getDoc(userDocRef);
+
+      showSuccess(`Welcome back, ${user.displayName || user.email.split('@')[0]}! 👋`);
+
+      if (userDocSnap.exists()) {
+        const userData = userDocSnap.data();
+        if (!userData.familyId && !userData.FamilyID) {
+          navigate('/join-family');
+        } else {
+          navigate('/dashboard');
+        }
+      } else {
+        const defaultProfile = {
+          userId: user.uid,
+          fullName: user.displayName || user.email.split('@')[0],
+          email: user.email,
+          role: user.email === 'admin@homehub.com' ? 'Admin' : 'Member',
+          familyId: 'FAM-DEFAULT',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        await setDoc(userDocRef, defaultProfile);
+        navigate('/dashboard');
       }
+    } catch (err) {
+      let msg = 'Failed to sign in. Please verify your credentials.';
+      if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') {
+        msg = 'Invalid email or password. Please verify your credentials.';
+      } else if (err.code === 'auth/too-many-requests') {
+        msg = 'Too many attempts. Please wait a few moments and try again.';
+      }
+      setError(msg);
+      showError(msg);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="login-wrapper">
-      <div className="login-card">
-        <header className="login-header">
-          <div className="brand-badge">HomeHub</div>
-          <h1 className="login-title">Welcome Back</h1>
-          <p className="login-subtitle">
-            Sign in to access your household dashboard and chores.
-          </p>
-        </header>
+    <AuthLayout
+      title="Welcome Back"
+      subtitle="Sign in to sync with your household dashboard and family updates."
+      badge="Household Portal"
+    >
+      <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column' }}>
+        <FormInput
+          label="Email Address"
+          type="email"
+          icon={Mail}
+          value={email}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (error) setError('');
+          }}
+          placeholder="e.g. alex@family.com"
+          autoComplete="email"
+          required
+          disabled={loading}
+        />
 
-        {error && (
-          <div className="alert-banner" role="alert">
-            <AlertCircle size={18} className="alert-icon" />
-            <span>{error}</span>
-          </div>
-        )}
+        <FormInput
+          label="Password"
+          type={showPassword ? 'text' : 'password'}
+          icon={Lock}
+          value={password}
+          onChange={(e) => {
+            setPassword(e.target.value);
+            if (error) setError('');
+          }}
+          placeholder="Enter your password"
+          autoComplete="current-password"
+          required
+          disabled={loading}
+          error={error}
+          rightAction={
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: 'var(--text-secondary, #757575)',
+                cursor: 'pointer',
+                padding: '4px',
+                display: 'flex',
+                alignItems: 'center',
+              }}
+            >
+              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          }
+        />
 
-        <form onSubmit={handleLogin} className="login-form" noValidate>
-          <div className="form-group">
-            <label htmlFor="email">Email Address</label>
-            <div className="input-wrapper">
-              <Mail size={18} className="input-icon" />
-              <input
-                id="email"
-                type="email"
-                placeholder="name@family.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-                disabled={loading}
-                required
-              />
-            </div>
-          </div>
+        {/* Call to action with spring scale micro-interaction */}
+        <motion.button
+          type="submit"
+          disabled={loading}
+          whileHover={{ scale: 1.01 }}
+          whileTap={{ scale: 0.98 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+          style={{
+            height: '50px',
+            borderRadius: '12px',
+            backgroundColor: 'var(--color-primary, #2E7D32)',
+            color: '#FFFFFF',
+            border: 'none',
+            fontSize: '15px',
+            fontWeight: 700,
+            cursor: loading ? 'wait' : 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px',
+            boxShadow: '0 4px 14px rgba(46, 125, 50, 0.3)',
+            marginTop: '8px',
+          }}
+        >
+          <LogIn size={18} />
+          <span>{loading ? 'Signing in...' : 'Sign In to Household'}</span>
+        </motion.button>
+      </form>
 
-          <div className="form-group">
-            <label htmlFor="password">Password</label>
-            <div className="input-wrapper">
-              <Lock size={18} className="input-icon" />
-              <input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                disabled={loading}
-                required
-              />
-              <button
-                type="button"
-                className="toggle-visibility"
-                onClick={() => setShowPassword(!showPassword)}
-                tabIndex="-1"
-                aria-label="Toggle password visibility"
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            className="submit-button"
-            disabled={loading}
-          >
-            {loading ? (
-              <span className="spinner"></span>
-            ) : (
-              <>
-                <LogIn size={18} />
-                <span>Sign In</span>
-              </>
-            )}
-          </button>
-        </form>
-
-        <footer className="login-footer">
-          <p>
-            Don't have an account?{' '}
-            <Link to="/register" className="register-link">
-              Create an Account
-            </Link>
-          </p>
-        </footer>
+      <div style={{ marginTop: '24px', textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary, #757575)' }}>
+        Need to set up a new family hub?{' '}
+        <Link
+          to="/register"
+          style={{
+            color: 'var(--color-primary, #2E7D32)',
+            fontWeight: 700,
+            textDecoration: 'none',
+          }}
+        >
+          Create account
+        </Link>
       </div>
-    </div>
+    </AuthLayout>
   );
 }
