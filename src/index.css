@@ -1,111 +1,242 @@
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  /* Brand Tokens - Light Theme */
+  --color-primary: #2E7D32;
+  --color-primary-rgb: 46, 125, 50;
+  --color-primary-hover: #1B5E20;
+  --color-secondary: #42A5F5;
+  --color-accent: #FB8C00;
+  
+  --bg-primary: #F5F5F5;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #FAFAFA;
+  --border-color: #E2E8F0;
+  
+  --text-primary: #212121;
+  --text-secondary: #757575;
+  
+  --dock-bg: rgba(255, 255, 255, 0.88);
+  --dock-border: rgba(226, 232, 240, 0.8);
+  --shadow-dock: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
-
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
+.dark, [data-theme="dark"] {
+  /* Brand Tokens - Dark Theme */
+  --color-primary: #4ADE80;
+  --color-primary-rgb: 74, 222, 128;
+  --color-primary-hover: #22C55E;
+  --color-secondary: #38BDF8;
+  --color-accent: #F59E0B;
+  
+  --bg-primary: #0F172A;
+  --bg-surface: #1E293B;
+  --bg-surface-subtle: #0B132B;
+  --border-color: #334155;
+  
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  
+  --dock-bg: rgba(30, 41, 59, 0.88);
+  --dock-border: rgba(51, 65, 85, 0.8);
+  --shadow-dock: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
 
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+  color-scheme: dark;
 }
 
-body {
-  margin: 0;
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+* {
   box-sizing: border-box;
 }
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
+html, body {
   margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100vh;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+#root {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  text-align: left;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+/* Accessibility: Visible Focus Rings */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Skeleton Loading Shimmer Pulse Effect */
+@keyframes shimmerPulse {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--bg-surface-subtle) 25%,
+    var(--border-color) 50%,
+    var(--bg-surface-subtle) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmerPulse 1.6s infinite ease-in-out;
+  border-radius: 8px;
+}
+
+/* Dark Mode Overrides for Existing Pages */
+.dark body,
+.dark #root {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.dark .chores-container,
+.dark .location-canvas,
+.dark .calendar-canvas {
+  background-color: var(--bg-primary) !important;
+}
+
+.dark .chores-title,
+.dark .location-heading,
+.dark .calendar-heading,
+.dark .card-title,
+.dark .reward-title,
+.dark .chore-task-title,
+.dark .modal-title,
+.dark .form-label,
+.dark .meal-day,
+.dark .meal-title,
+.dark .location-address {
+  color: var(--text-primary) !important;
+}
+
+.dark .chores-subtitle,
+.dark .location-subheading,
+.dark .calendar-subheading,
+.dark .reward-subtitle,
+.dark .stat-label,
+.dark .meta-item,
+.dark .meta-text,
+.dark .card-description,
+.dark .meal-chef,
+.dark .empty-state-text,
+.dark .day-number {
+  color: var(--text-secondary) !important;
+}
+
+.dark .reward-card,
+.dark .chore-card,
+.dark .location-card,
+.dark .surface-card,
+.dark .modal-content,
+.dark .modal-container,
+.dark .empty-state,
+.dark .login-card {
+  background-color: var(--bg-surface) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+.dark .stat-box,
+.dark .calendar-day,
+.dark .meal-row,
+.dark .location-details-box,
+.dark .filter-chip,
+.dark .form-input,
+.dark .form-select,
+.dark .view-toggle,
+.dark .nav-button,
+.dark .secondary-button,
+.dark .btn-secondary {
+  background-color: var(--bg-surface-subtle) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
+}
+
+.dark .calendar-day.other-month {
+  background-color: var(--bg-primary) !important;
+  opacity: 0.4;
+}
+
+.dark .btn-primary,
+.dark .primary-button {
+  background-color: var(--color-primary) !important;
+  color: #0F172A !important;
+  font-weight: 700 !important;
+}
+
+.dark .btn-primary:hover,
+.dark .primary-button:hover {
+  background-color: var(--color-primary-hover) !important;
+}
+
+.dark .filter-chip.active {
+  background-color: var(--color-primary) !important;
+  color: #0F172A !important;
+  border-color: var(--color-primary) !important;
+}
+
+.dark .toggle-button.active {
+  background-color: var(--color-primary) !important;
+  color: #0F172A !important;
+}
+
+.dark .reward-icon-badge {
+  background-color: rgba(74, 222, 128, 0.15) !important;
+}
+
+.dark .stat-value {
+  color: var(--color-primary) !important;
+}
+
+.dark .stat-value.pending {
+  color: var(--color-secondary) !important;
+}
+
+.dark .status-badge {
+  background-color: var(--bg-surface-subtle) !important;
+  border-color: var(--border-color) !important;
+  color: var(--text-secondary) !important;
+}
+
+.dark .status-badge.completed {
+  background-color: rgba(74, 222, 128, 0.15) !important;
+  color: var(--color-primary) !important;
+  border-color: rgba(74, 222, 128, 0.4) !important;
+}
+
+.dark .status-badge.in-progress {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+  color: var(--color-accent) !important;
+  border-color: rgba(245, 158, 11, 0.4) !important;
+}
+
+.dark .points-badge {
+  background-color: rgba(245, 158, 11, 0.15) !important;
+  color: var(--color-accent) !important;
+  border-color: rgba(245, 158, 11, 0.4) !important;
+}
+
+.dark .calendar-grid-header {
+  border-color: var(--border-color) !important;
+  color: var(--text-primary) !important;
 }

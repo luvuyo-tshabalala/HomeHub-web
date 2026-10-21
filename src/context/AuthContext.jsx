@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { auth, db } from '../firebase/firebaseConfig';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 
@@ -29,6 +30,15 @@ export function AuthProvider({ children }) {
           const userDoc = await getDoc(doc(db, 'users', user.uid));
           if (userDoc.exists()) {
             const data = userDoc.data();
+            const normalizedFamilyId = data.FamilyID || data.familyId || 'FAM-DEFAULT';
+            setUserProfile({
+              ...data,
+              uid: user.uid,
+              userId: user.uid,
+              FamilyID: normalizedFamilyId,
+              familyId: normalizedFamilyId,
+              role: data.role || (user.email === 'admin@homehub.com' ? 'Admin' : 'Member'),
+              fullName: data.fullName || (user.email === 'admin@homehub.com' ? 'System Administrator' : 'Family Member')
             setUserProfile({
               ...data,
               // Normalize FamilyID casing so both FamilyID and familyId resolve
@@ -38,6 +48,10 @@ export function AuthProvider({ children }) {
           } else {
             // Default profile fallback for newly registered or default admin
             setUserProfile({
+              uid: user.uid,
+              userId: user.uid,
+              FamilyID: 'FAM-DEFAULT',
+              familyId: 'FAM-DEFAULT',
               FamilyID: 'FAM-DEFAULT',
               role: user.email === 'admin@homehub.com' ? 'Admin' : 'Parent',
               fullName: user.email === 'admin@homehub.com' ? 'System Administrator' : 'Household Member'
@@ -46,6 +60,12 @@ export function AuthProvider({ children }) {
         } catch (error) {
           console.warn('Could not read user profile from Firestore:', error);
           setUserProfile({
+            uid: user.uid,
+            userId: user.uid,
+            FamilyID: 'FAM-DEFAULT',
+            familyId: 'FAM-DEFAULT',
+            role: 'Parent',
+            fullName: user.displayName || 'Household Member'
             FamilyID: 'FAM-DEFAULT',
             role: 'Parent',
             fullName: 'System Administrator'
@@ -55,6 +75,10 @@ export function AuthProvider({ children }) {
         // Admin dev bypass session
         setCurrentUser({ uid: 'admin-bypass-id', email: 'admin@homehub.com' });
         setUserProfile({
+          uid: 'admin-bypass-id',
+          userId: 'admin-bypass-id',
+          FamilyID: 'FAM-DEFAULT',
+          familyId: 'FAM-DEFAULT',
           FamilyID: 'FAM-DEFAULT',
           role: 'Admin',
           fullName: 'System Administrator (Dev Bypass)'
@@ -69,6 +93,23 @@ export function AuthProvider({ children }) {
     return () => unsubscribe();
   }, []);
 
+  const logout = async () => {
+    try {
+      await signOut(auth);
+    } catch (err) {
+      console.warn('Sign out error:', err);
+    }
+    sessionStorage.removeItem('admin_bypass');
+    sessionStorage.removeItem('homehub_has_seen_splash');
+    setCurrentUser(null);
+    setUserProfile(null);
+  };
+
+  const value = {
+    currentUser,
+    userProfile,
+    loading,
+    logout
   const value = {
     currentUser,
     userProfile,
