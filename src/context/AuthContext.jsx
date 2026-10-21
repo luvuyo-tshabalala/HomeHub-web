@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { auth, db } from '../firebase/firebaseConfig';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 
 export const AuthContext = createContext();
@@ -38,6 +39,11 @@ export function AuthProvider({ children }) {
               familyId: normalizedFamilyId,
               role: data.role || (user.email === 'admin@homehub.com' ? 'Admin' : 'Member'),
               fullName: data.fullName || (user.email === 'admin@homehub.com' ? 'System Administrator' : 'Family Member')
+            setUserProfile({
+              ...data,
+              // Normalize FamilyID casing so both FamilyID and familyId resolve
+              FamilyID: data.FamilyID || data.familyId || 'FAM-DEFAULT',
+              role: data.role || (user.email === 'admin@homehub.com' ? 'Admin' : 'Member')
             });
           } else {
             // Default profile fallback for newly registered or default admin
@@ -46,6 +52,7 @@ export function AuthProvider({ children }) {
               userId: user.uid,
               FamilyID: 'FAM-DEFAULT',
               familyId: 'FAM-DEFAULT',
+              FamilyID: 'FAM-DEFAULT',
               role: user.email === 'admin@homehub.com' ? 'Admin' : 'Parent',
               fullName: user.email === 'admin@homehub.com' ? 'System Administrator' : 'Household Member'
             });
@@ -59,6 +66,9 @@ export function AuthProvider({ children }) {
             familyId: 'FAM-DEFAULT',
             role: 'Parent',
             fullName: user.displayName || 'Household Member'
+            FamilyID: 'FAM-DEFAULT',
+            role: 'Parent',
+            fullName: 'System Administrator'
           });
         }
       } else if (isBypass) {
@@ -69,6 +79,7 @@ export function AuthProvider({ children }) {
           userId: 'admin-bypass-id',
           FamilyID: 'FAM-DEFAULT',
           familyId: 'FAM-DEFAULT',
+          FamilyID: 'FAM-DEFAULT',
           role: 'Admin',
           fullName: 'System Administrator (Dev Bypass)'
         });
@@ -99,6 +110,10 @@ export function AuthProvider({ children }) {
     userProfile,
     loading,
     logout
+  const value = {
+    currentUser,
+    userProfile,
+    loading
   };
 
   return (

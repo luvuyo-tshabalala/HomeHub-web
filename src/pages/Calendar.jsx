@@ -56,6 +56,14 @@ export default function Calendar() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isEventModalOpen, isMealModalOpen]);
 
+  const [currentDate, setCurrentDate] = useState(new Date(2026, 9, 1)); // Oct 2026 default
+  const [selectedDateKey, setSelectedDateKey] = useState('2026-10-06');
+  const [activeTab, setActiveTab] = useState('month');
+  
+  // Modals state
+  const [isEventModalOpen, setIsEventModalOpen] = useState(false);
+  const [isMealModalOpen, setIsMealModalOpen] = useState(false);
+
   // New Event State
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDate, setNewEventDate] = useState(todayKey);
@@ -76,6 +84,26 @@ export default function Calendar() {
     '2026-11-05': [{ id: 5, title: 'Parent Teacher Conference', type: 'info', time: '13:00' }],
     '2026-11-26': [{ id: 6, title: 'Thanksgiving Meal', type: 'success', time: '14:00' }]
   }));
+
+  // Dynamic Weekly Meals State
+  const [weeklyMeals, setWeeklyMeals] = useState([
+    { id: 0, day: 'Monday', meal: 'Grilled Chicken Salad', chef: 'Thabang', status: 'Planned', type: 'info' },
+    { id: 1, day: 'Tuesday', meal: 'Spaghetti Bolognese', chef: 'Lee', status: 'Prep Ready', type: 'success' },
+    { id: 2, day: 'Wednesday', meal: 'Vegetable Stir-fry', chef: 'Sarah', status: 'Missing Ingredients', type: 'warning' },
+    { id: 3, day: 'Thursday', meal: 'Taco Night', chef: 'Thabang', status: 'Planned', type: 'info' },
+    { id: 4, day: 'Friday', meal: 'Homemade Pizza', chef: 'Family', status: 'Planned', type: 'info' },
+    { id: 5, day: 'Saturday', meal: 'BBQ Ribs & Sides', chef: 'Lee', status: 'Planned', type: 'info' },
+    { id: 6, day: 'Sunday', meal: 'Roast Dinner', chef: 'Sarah', status: 'Planned', type: 'info' }
+  ]);
+
+  const [events, setEvents] = useState({
+    '2026-10-04': [{ title: 'Pediatric Visit', type: 'urgent' }],
+    '2026-10-12': [{ title: 'Soccer Practice', type: 'info' }],
+    '2026-10-15': [{ title: 'Family Dinner Out', type: 'success' }],
+    '2026-10-22': [{ title: 'Chore Deadline', type: 'urgent' }],
+    '2026-11-05': [{ title: 'Parent Teacher Conference', type: 'info' }],
+    '2026-11-26': [{ title: 'Thanksgiving Meal', type: 'success' }]
+  });
 
   // Dynamic Weekly Meals State
   const [weeklyMeals, setWeeklyMeals] = useState([
@@ -121,6 +149,7 @@ export default function Calendar() {
   const gridCells = [];
 
   // Trailing days from previous month
+  // Fill in previous month's trailing days
   for (let i = firstDayOfMonth - 1; i >= 0; i--) {
     gridCells.push({
       dayNumber: prevMonthDays - i,
@@ -130,6 +159,7 @@ export default function Calendar() {
   }
 
   // Days of current month
+  // Fill in current month days
   for (let day = 1; day <= totalDaysInMonth; day++) {
     const formattedMonth = String(month + 1).padStart(2, '0');
     const formattedDay = String(day).padStart(2, '0');
@@ -181,6 +211,27 @@ export default function Calendar() {
     setEditMealChef(weeklyMeals[index].chef);
     setEditMealStatus(weeklyMeals[index].status);
     setIsMealModalOpen(true);
+  };
+
+  // Save Edited Meal Handler
+  const handleSaveMealSubmit = (e) => {
+    e.preventDefault();
+
+    let badgeType = 'info';
+    if (editMealStatus === 'Prep Ready') badgeType = 'success';
+    if (editMealStatus === 'Missing Ingredients') badgeType = 'warning';
+
+    const updated = [...weeklyMeals];
+    updated[selectedMealIndex] = {
+      ...updated[selectedMealIndex],
+      meal: editMealTitle,
+      chef: editMealChef,
+      status: editMealStatus,
+      type: badgeType
+    };
+
+    setWeeklyMeals(updated);
+    setIsMealModalOpen(false);
   };
 
   // Save Edited Meal Handler
@@ -337,6 +388,10 @@ export default function Calendar() {
                   <Plus size={16} /> Add Event
                 </motion.button>
               </div>
+              <button className="primary-button" onClick={() => setIsEventModalOpen(true)}>
+                + Add Event
+              </button>
+            </div>
 
               <div className="calendar-grid-header">
                 <span>Sun</span>
@@ -598,6 +653,27 @@ export default function Calendar() {
                     onChange={(e) => setNewEventTitle(e.target.value)}
                     required
                   />
+          {/* Weekly Meal Planner Sidebar Card */}
+          <section className="surface-card">
+            <div className="card-title">
+              <span>Weekly Meals</span>
+              <span className="badge info">{weeklyMeals.length} Days Set</span>
+            </div>
+
+            <div className="meal-list">
+              {weeklyMeals.map((item, index) => (
+                <div key={item.id} className="meal-row">
+                  <div className="meal-info">
+                    <span className="meal-day">{item.day}</span>
+                    <span className="meal-title">{item.meal}</span>
+                    <span className="meal-chef">Assigned: {item.chef}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                    <span className={`badge ${item.type}`}>{item.status}</span>
+                    <button className="edit-btn" onClick={() => openMealEditModal(index)}>
+                      Edit
+                    </button>
+                  </div>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
@@ -611,6 +687,14 @@ export default function Calendar() {
                       required
                     />
                   </div>
+            <button
+              className="secondary-button"
+              style={{ width: '100%', marginTop: '16px' }}
+              onClick={() => openMealEditModal(0)}
+            >
+              Edit Meal Schedule
+            </button>
+          </section>
 
                   <div className="form-group">
                     <label className="form-label">Time</label>
@@ -654,6 +738,23 @@ export default function Calendar() {
           </div>
         )}
       </AnimatePresence>
+      {/* Add Event Modal */}
+      {isEventModalOpen && (
+        <div className="modal-overlay">
+          <div className="modal-container">
+            <h2 className="modal-title">Add Family Event</h2>
+            <form onSubmit={handleAddEventSubmit}>
+              <div className="form-group">
+                <label className="form-label">Event Title</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g., Doctor Appointment"
+                  value={newEventTitle}
+                  onChange={(e) => setNewEventTitle(e.target.value)}
+                  required
+                />
+              </div>
 
       {/* =========================================================================
           EDIT MEAL MODAL
@@ -739,5 +840,96 @@ export default function Calendar() {
       </AnimatePresence>
 
     </motion.div>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setIsEventModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="primary-button">
+                  Save Event
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Meal Modal */}
+      {isMealModalOpen && (
+        <div className="modal-overlay">
+          <div className="modal-container">
+            <h2 className="modal-title">Edit Meal - {weeklyMeals[selectedMealIndex].day}</h2>
+            <form onSubmit={handleSaveMealSubmit}>
+              <div className="form-group">
+                <label className="form-label">Day</label>
+                <select
+                  className="form-select"
+                  value={selectedMealIndex}
+                  onChange={(e) => openMealEditModal(Number(e.target.value))}
+                >
+                  {weeklyMeals.map((m, idx) => (
+                    <option key={m.id} value={idx}>{m.day}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Meal Name / Dish</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g., Spaghetti Bolognese"
+                  value={editMealTitle}
+                  onChange={(e) => setEditMealTitle(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Assigned Chef / Family Member</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g., Thabang"
+                  value={editMealChef}
+                  onChange={(e) => setEditMealChef(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Status</label>
+                <select
+                  className="form-select"
+                  value={editMealStatus}
+                  onChange={(e) => setEditMealStatus(e.target.value)}
+                >
+                  <option value="Planned">Planned (Sky Blue)</option>
+                  <option value="Prep Ready">Prep Ready (Emerald Green)</option>
+                  <option value="Missing Ingredients">Missing Ingredients (Warm Orange)</option>
+                </select>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setIsMealModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="primary-button">
+                  Update Meal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
   );
 }
