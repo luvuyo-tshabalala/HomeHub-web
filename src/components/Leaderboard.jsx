@@ -54,11 +54,7 @@ export default function Leaderboard({ familyId: propFamilyId }) {
 
   // Real-time listener for family members and their live points
   useEffect(() => {
-    if (!familyId) {
-      setMembers([]);
-      setLoading(false);
-      return;
-    }
+    if (!familyId) return;
 
     const usersRef = collection(db, 'users');
     const q1 = query(usersRef, where('familyId', '==', familyId));
@@ -73,9 +69,11 @@ export default function Leaderboard({ familyId: propFamilyId }) {
           id: docSnap.id,
           fullName: data.fullName || data.displayName || data.email?.split('@')[0] || 'Member',
           role: data.role || 'Member',
-          points: Number(data.points) || 0,
+          points: Number(data.rewardPoints ?? data.points) || 0,
+          rewardPoints: Number(data.rewardPoints ?? data.points) || 0,
           completedChoresCount: Number(data.completedChoresCount) || 0,
           avatarBadge: data.avatarBadge || '🌟 Star Explorer',
+          photoURL: data.photoURL || null,
           isCurrentUser: docSnap.id === (currentUser?.uid || userProfile?.uid),
         });
       });
@@ -221,9 +219,14 @@ export default function Leaderboard({ familyId: propFamilyId }) {
                     boxShadow: '0 4px 12px rgba(148, 163, 184, 0.4)',
                     border: '3px solid #E2E8F0',
                     marginBottom: '8px',
+                    overflow: 'hidden',
                   }}
                 >
-                  {getInitials(second.fullName)}
+                  {second.photoURL ? (
+                    <img src={second.photoURL} alt={second.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    getInitials(second.fullName)
+                  )}
                 </div>
                 <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary, #212121)', textAlign: 'center', maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {second.fullName} {second.isCurrentUser ? '(You)' : ''}
@@ -285,10 +288,15 @@ export default function Leaderboard({ familyId: propFamilyId }) {
                     border: '4px solid #FEF3C7',
                     marginBottom: '8px',
                     position: 'relative',
+                    overflow: 'hidden',
                   }}
                 >
-                  <Crown size={22} color="#FFFFFF" style={{ position: 'absolute', top: '-14px' }} />
-                  {getInitials(first.fullName)}
+                  <Crown size={22} color="#FFFFFF" style={{ position: 'absolute', top: '-14px', zIndex: 2 }} />
+                  {first.photoURL ? (
+                    <img src={first.photoURL} alt={first.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    getInitials(first.fullName)
+                  )}
                 </div>
                 <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-primary, #212121)', textAlign: 'center', maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {first.fullName} {first.isCurrentUser ? '(You)' : ''}
@@ -349,9 +357,14 @@ export default function Leaderboard({ familyId: propFamilyId }) {
                     boxShadow: '0 4px 12px rgba(205, 127, 50, 0.35)',
                     border: '3px solid #FFEDD5',
                     marginBottom: '8px',
+                    overflow: 'hidden',
                   }}
                 >
-                  {getInitials(third.fullName)}
+                  {third.photoURL ? (
+                    <img src={third.photoURL} alt={third.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    getInitials(third.fullName)
+                  )}
                 </div>
                 <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary, #212121)', textAlign: 'center', maxWidth: '100px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {third.fullName} {third.isCurrentUser ? '(You)' : ''}
@@ -458,9 +471,14 @@ export default function Leaderboard({ familyId: propFamilyId }) {
                       fontWeight: 700,
                       fontSize: '12px',
                       flexShrink: 0,
+                      overflow: 'hidden',
                     }}
                   >
-                    {getInitials(member.fullName)}
+                    {member.photoURL ? (
+                      <img src={member.photoURL} alt={member.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    ) : (
+                      getInitials(member.fullName)
+                    )}
                   </div>
 
                   <div>

@@ -22,6 +22,7 @@ import {
   where, 
   onSnapshot, 
   updateDoc, 
+  increment, 
   serverTimestamp 
 } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
@@ -29,6 +30,7 @@ import { useToast } from '../context/ToastContext';
 import { triggerChoreCelebration } from '../utils/celebration';
 import SplashTransition from '../components/SplashTransition';
 import AnimatedPageIcon from '../components/AnimatedPageIcon';
+import ChoreLeaderboard from '../components/ChoreLeaderboard';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -42,7 +44,7 @@ export default function Dashboard() {
     return !hasSeenSplash;
   });
 
-  // Data states for the 5 containers
+  // Data states
   const [chores, setChores] = useState([]);
   const [expenses, setExpenses] = useState([]);
   const [publicChildBudgets, setPublicChildBudgets] = useState([]);
@@ -54,7 +56,7 @@ export default function Dashboard() {
     { id: 'e3', title: 'Family Dinner Out', dateLabel: 'Tomorrow, 19:00', tag: 'success', color: '#2E7D32' },
   ]);
 
-  const familyId = userProfile?.FamilyID || userProfile?.familyId || currentUser?.familyId || currentUser?.FamilyID;
+  const familyId = userProfile?.familyId || userProfile?.FamilyID || currentUser?.familyId || currentUser?.FamilyID;
 
   // 1. Fetch User Profile
   useEffect(() => {
@@ -65,21 +67,24 @@ export default function Dashboard() {
           const userDoc = await getDoc(doc(db, 'users', user.uid));
           if (userDoc.exists()) {
             const data = userDoc.data();
+            const normalizedFamilyId = data.familyId || data.FamilyID || null;
             setCurrentUser({
               ...data,
               uid: user.uid,
               fullName: data.fullName || user.displayName || 'Family Member',
-              role: data.role || (user.email === 'admin@homehub.com' ? 'Admin' : 'Member'),
-              familyId: data.familyId || data.FamilyID || 'FAM-DEFAULT',
-              FamilyID: data.FamilyID || data.familyId || 'FAM-DEFAULT',
+              role: data.role || 'Member',
+              familyId: normalizedFamilyId,
+              FamilyID: normalizedFamilyId,
+              photoURL: data.photoURL || user.photoURL || null,
             });
           } else {
             setCurrentUser({
               uid: user.uid,
-              fullName: user.email === 'admin@homehub.com' ? 'System Administrator' : 'Family Member',
-              role: user.email === 'admin@homehub.com' ? 'Admin' : 'Member',
-              familyId: 'FAM-DEFAULT',
-              FamilyID: 'FAM-DEFAULT',
+              fullName: user.displayName || 'Family Member',
+              role: 'Member',
+              familyId: null,
+              FamilyID: null,
+              photoURL: user.photoURL || null,
             });
           }
         } catch (err) {
@@ -88,23 +93,13 @@ export default function Dashboard() {
             uid: user.uid,
             fullName: user.displayName || 'Family Member',
             role: 'Member',
-            familyId: 'FAM-DEFAULT',
-            FamilyID: 'FAM-DEFAULT'
+            familyId: null,
+            FamilyID: null,
+            photoURL: user.photoURL || null,
           });
         }
       } else {
-        // If dev bypass session
-        if (sessionStorage.getItem('admin_bypass') === 'true') {
-          setCurrentUser({
-            uid: 'admin-bypass-id',
-            fullName: 'System Administrator (Dev Bypass)',
-            role: 'Admin',
-            familyId: 'FAM-DEFAULT',
-            FamilyID: 'FAM-DEFAULT',
-          });
-        } else {
-          navigate('/login');
-        }
+        navigate('/login');
       }
       setLoading(false);
     };
@@ -116,24 +111,71 @@ export default function Dashboard() {
   useEffect(() => {
     if (!familyId) return;
 
-    const q = query(collection(db, 'chores'), where('FamilyID', '==', familyId));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setChores(items);
-    }, (err) => console.warn('Chores listener error:', err));
+    const choresRef = collection(db, 'chores');
+    const q1 = query(choresRef, where('familyId', '==', familyId));
+    const q2 = query(choresRef, where('FamilyID', '==', familyId));
 
-    return () => unsubscribe();
+    const handleSnapshot = (snapshot) => {
+      const choreMap = new Map();
+      snapshot.docs.forEach((docSnap) => {
+        choreMap.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
+      });
+      return choreMap;
+    };
+
+    let map1 = new Map();
+    let map2 = new Map();
+
+    const merge = () => {
+      const merged = new Map([...map1, ...map2]);
+      setChores(Array.from(merged.values()));
+    };
+
+    const unsub1 = onSnapshot(q1, (snapshot) => {
+      map1 = handleSnapshot(snapshot);
+      merge();
+    }, (err) => console.warn('Chores listener error (familyId):', err));
+
+    const unsub2 = onSnapshot(q2, (snapshot) => {
+      map2 = handleSnapshot(snapshot);
+      merge();
+    }, () => {});
+
+    return () => {
+      unsub1();
+      unsub2();
+    };
   }, [familyId]);
 
   // 3. Real-time Expenses & Public Child Budgets Listener
   useEffect(() => {
     if (!familyId) return;
 
-    const expensesQuery = query(collection(db, 'expenses'), where('FamilyID', '==', familyId));
-    const unsubExpenses = onSnapshot(expensesQuery, (snapshot) => {
-      const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setExpenses(items);
-    }, (err) => console.warn('Expenses listener error:', err));
+    const expensesQuery1 = query(collection(db, 'expenses'), where('FamilyID', '==', familyId));
+    const expensesQuery2 = query(collection(db, 'expenses'), where('familyId', '==', familyId));
+
+    const handleExpenseDocs = (snap) => {
+      const map = new Map();
+      snap.docs.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
+      return map;
+    };
+
+    let emap1 = new Map();
+    let emap2 = new Map();
+
+    const mergeExpenses = () => {
+      setExpenses(Array.from(new Map([...emap1, ...emap2]).values()));
+    };
+
+    const unsubE1 = onSnapshot(expensesQuery1, (snap) => {
+      emap1 = handleExpenseDocs(snap);
+      mergeExpenses();
+    }, () => {});
+
+    const unsubE2 = onSnapshot(expensesQuery2, (snap) => {
+      emap2 = handleExpenseDocs(snap);
+      mergeExpenses();
+    }, () => {});
 
     const childBudgetsQuery = query(
       collection(db, 'child_budgets'), 
@@ -146,7 +188,8 @@ export default function Dashboard() {
     }, (err) => console.warn('Child budgets error:', err));
 
     return () => {
-      unsubExpenses();
+      unsubE1();
+      unsubE2();
       unsubChildBudgets();
     };
   }, [familyId]);
@@ -162,11 +205,12 @@ export default function Dashboard() {
     const handleDocs = (docs) => {
       const memberMap = new Map();
 
-      // Ensure current user is always included
+      // Ensure current user is included
       memberMap.set(currentUser.uid || 'current', {
         id: currentUser.uid || 'current',
         fullName: currentUser.fullName || 'You',
-        role: currentUser.role || 'Admin',
+        role: currentUser.role || 'Member',
+        photoURL: currentUser.photoURL || null,
         isOnline: true,
         isCurrentUser: true,
       });
@@ -177,6 +221,7 @@ export default function Dashboard() {
           id: d.id,
           fullName: data.fullName || data.displayName || data.email?.split('@')[0] || 'Member',
           role: data.role || 'Member',
+          photoURL: data.photoURL || null,
           isOnline: true,
           isCurrentUser: d.id === currentUser.uid,
         });
@@ -191,7 +236,8 @@ export default function Dashboard() {
       setFamilyMembers([{
         id: currentUser.uid || 'current',
         fullName: currentUser.fullName || 'You',
-        role: currentUser.role || 'Admin',
+        role: currentUser.role || 'Member',
+        photoURL: currentUser.photoURL || null,
         isOnline: true,
         isCurrentUser: true,
       }]);
@@ -207,23 +253,45 @@ export default function Dashboard() {
     };
   }, [familyId, currentUser]);
 
-  // Quick Chore Status Advancement
+  // Quick Chore Status Advancement with atomic points crediting
   const handleToggleChore = async (chore) => {
     const isCompleted = chore.status === 'Completed';
     const nextStatus = isCompleted ? 'Pending' : 'Completed';
+    const user = auth.currentUser;
 
     try {
-      await updateDoc(doc(db, 'chores', chore.id), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
-
       if (nextStatus === 'Completed') {
+        const pointsToAdd = Number(chore.points) || 10;
+
+        await updateDoc(doc(db, 'chores', chore.id), {
+          status: 'Completed',
+          completedBy: user?.uid || '',
+          completedByName: userProfile?.fullName || user?.displayName || 'Family Member',
+          completedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        if (user) {
+          await updateDoc(doc(db, 'users', user.uid), {
+            points: increment(pointsToAdd),
+            rewardPoints: increment(pointsToAdd),
+            completedChoresCount: increment(1),
+            streak: increment(1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
         triggerChoreCelebration();
-        showSuccess(`Chore "${chore.title}" finished! +${chore.points || 10} PTS 🎉`);
+        showSuccess(`Chore "${chore.title}" finished! +${pointsToAdd} PTS 🎉`);
+      } else {
+        await updateDoc(doc(db, 'chores', chore.id), {
+          status: 'Pending',
+          updatedAt: serverTimestamp(),
+        });
+        showSuccess(`Chore moved back to Pending.`);
       }
     } catch (err) {
-      console.error(err);
+      console.error('Chore advancement error:', err);
     }
   };
 
@@ -258,6 +326,8 @@ export default function Dashboard() {
     );
   }
 
+  const activePhoto = userProfile?.photoURL || currentUser?.photoURL;
+
   return (
     <div style={styles.pageContainer}>
       {/* Animated Splash Transition on first dashboard load */}
@@ -275,18 +345,26 @@ export default function Dashboard() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
             <span style={styles.badge}>Live Family Hub</span>
             <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-              Invite Code: <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>{familyId}</strong>
+              Invite Code: <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>{familyId || 'Not Joined'}</strong>
             </span>
           </div>
           <h1 style={styles.title}>Welcome back, {currentUser?.fullName?.split(' ')[0] || 'Friend'}! 👋</h1>
           <p style={styles.subtitle}>
-            Overview of pending chores, family budget, active members, and shared agenda.
+            Overview of pending chores, family budget, active members, leaderboard, and shared agenda.
           </p>
         </div>
 
         <button onClick={() => navigate('/profile')} style={styles.profileBtn}>
           <div style={styles.avatarCircle}>
-            {getInitials(currentUser?.fullName)}
+            {activePhoto ? (
+              <img
+                src={activePhoto}
+                alt={currentUser?.fullName || 'User'}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              getInitials(currentUser?.fullName)
+            )}
           </div>
           <div style={{ textAlign: 'left' }}>
             <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
@@ -297,6 +375,11 @@ export default function Dashboard() {
             </div>
           </div>
         </button>
+      </div>
+
+      {/* Dedicated Chore Leaderboard Widget Section */}
+      <div style={{ marginBottom: '24px' }}>
+        <ChoreLeaderboard familyId={familyId} isWidget={true} />
       </div>
 
       {/* 5-Container Responsive Grid Layout */}
@@ -323,7 +406,7 @@ export default function Dashboard() {
             {chores.length === 0 ? (
               <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-secondary, #757575)' }}>
                 <CheckCircle2 size={32} color="var(--color-primary, #2E7D32)" style={{ opacity: 0.6, marginBottom: '6px' }} />
-                <p style={{ margin: 0, fontSize: '13px' }}>All chores completed! Tap the + FAB to add new chores.</p>
+                <p style={{ margin: 0, fontSize: '13px' }}>All chores completed! Great teamwork.</p>
               </div>
             ) : (
               chores.slice(0, 4).map((chore) => {
@@ -346,6 +429,7 @@ export default function Dashboard() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <button
+                        type="button"
                         style={{
                           background: 'none',
                           border: 'none',
@@ -409,11 +493,9 @@ export default function Dashboard() {
             </button>
           </div>
 
-          {/* Interactive Lightweight SVG Donut Chart */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '18px', marginTop: '12px' }}>
             <div style={{ position: 'relative', width: '100px', height: '100px', flexShrink: 0 }}>
               <svg width="100" height="100" viewBox="0 0 100 100" style={{ transform: 'rotate(-90deg)' }}>
-                {/* Background Track */}
                 <circle
                   cx="50"
                   cy="50"
@@ -422,7 +504,6 @@ export default function Dashboard() {
                   stroke="var(--border-color, #E2E8F0)"
                   strokeWidth="12"
                 />
-                {/* Primary Allocation Progress Arc */}
                 <motion.circle
                   cx="50"
                   cy="50"
@@ -456,7 +537,6 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Category Chips / Legend */}
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
                 <span style={{ color: 'var(--text-secondary, #757575)' }}>Household Core</span>
@@ -467,7 +547,6 @@ export default function Dashboard() {
                 <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>R {totalChildPocketMoney.toFixed(0)}</strong>
               </div>
 
-              {/* Toggle to preview public sub-budgets */}
               <label
                 style={{
                   display: 'flex',
@@ -485,7 +564,7 @@ export default function Dashboard() {
                   onChange={(e) => setShowPublicSubBudgets(e.target.checked)}
                   style={{ width: '13px', height: '13px', accentColor: 'var(--color-primary, #2E7D32)' }}
                 />
-                <span>Include public child allocations</span>
+                <span>Include child allocations</span>
               </label>
             </div>
           </div>
@@ -529,18 +608,22 @@ export default function Dashboard() {
                         width: '32px',
                         height: '32px',
                         borderRadius: '50%',
-                        backgroundColor: member.role === 'Child' ? '#38BDF8' : '#2E7D32',
+                        backgroundColor: member.role === 'Admin' ? 'var(--color-primary, #2E7D32)' : '#0284C7',
                         color: '#FFFFFF',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         fontWeight: 700,
                         fontSize: '11px',
+                        overflow: 'hidden',
                       }}
                     >
-                      {getInitials(member.fullName || 'FM')}
+                      {member.photoURL ? (
+                        <img src={member.photoURL} alt={member.fullName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        getInitials(member.fullName || 'FM')
+                      )}
                     </div>
-                    {/* Live Online Indicator Dot */}
                     <span
                       style={{
                         position: 'absolute',
@@ -560,7 +643,7 @@ export default function Dashboard() {
                       {member.fullName} {member.isCurrentUser ? '(You)' : ''}
                     </div>
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>
-                      {member.role === 'Child' ? 'Child Member' : member.role || 'Member'}
+                      {member.role || 'Member'}
                     </div>
                   </div>
                 </div>
@@ -701,7 +784,6 @@ export default function Dashboard() {
               backgroundSize: '16px 16px',
             }}
           >
-            {/* Pulsing Radar Wave Visualizer */}
             <motion.div
               animate={{ scale: [1, 2, 1], opacity: [0.6, 0, 0.6] }}
               transition={{ duration: 2.4, repeat: Infinity, ease: 'easeOut' }}
@@ -748,7 +830,7 @@ const styles = {
     margin: '0 auto',
     width: '100%',
     boxSizing: 'border-box',
-    fontFamily: 'system-ui, -apple-system, sans-serif',
+    fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
     backgroundColor: 'transparent',
     minHeight: '100%',
   },
@@ -784,8 +866,8 @@ const styles = {
     boxShadow: '0 2px 6px rgba(0,0,0,0.04)',
   },
   avatarCircle: {
-    width: '32px',
-    height: '32px',
+    width: '34px',
+    height: '34px',
     borderRadius: '50%',
     backgroundColor: 'var(--color-primary, #2E7D32)',
     color: '#FFFFFF',
@@ -794,24 +876,24 @@ const styles = {
     justifyContent: 'center',
     fontWeight: 700,
     fontSize: '12px',
+    overflow: 'hidden',
   },
   dashboardGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-    gap: '20px',
+    gap: '16px',
   },
   card: {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
     borderRadius: '16px',
-    padding: '20px',
+    padding: '18px',
     border: '1px solid var(--border-color, #E2E8F0)',
-    boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
+    boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
   },
   cardHeader: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: '10px',
   },
   cardTitle: {
     fontSize: '15px',
@@ -820,7 +902,7 @@ const styles = {
     margin: 0,
   },
   cardSubtitle: {
-    fontSize: '11px',
+    fontSize: '11.5px',
     color: 'var(--text-secondary, #757575)',
   },
   linkBtn: {
@@ -832,6 +914,7 @@ const styles = {
     cursor: 'pointer',
     display: 'flex',
     alignItems: 'center',
-    gap: '2px',
+    gap: '4px',
+    padding: 0,
   },
 };

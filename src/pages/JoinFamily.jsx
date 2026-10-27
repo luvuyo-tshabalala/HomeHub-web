@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { 
@@ -7,11 +7,13 @@ import {
   updateDoc, 
   getDoc, 
   getDocs,
-  collection,
-  query,
-  where,
-  serverTimestamp,
-  arrayUnion
+  collection, 
+  query, 
+  where, 
+  addDoc, 
+  deleteDoc, 
+  onSnapshot, 
+  serverTimestamp 
 } from 'firebase/firestore';
 import { auth, db } from '../firebase/firebaseConfig';
 import { 
@@ -19,8 +21,10 @@ import {
   Key, 
   CheckCircle2, 
   PlusCircle, 
-  Users,
-  AlertCircle 
+  Users, 
+  AlertCircle, 
+  Clock, 
+  XCircle 
 } from 'lucide-react';
 import AuthLayout from '../components/AuthLayout';
 import FormInput from '../components/FormInput';
@@ -32,15 +36,63 @@ export default function JoinFamily() {
   const { userProfile, refreshProfile } = useAuth();
   const { showSuccess, showError } = useToast();
 
-  const [mode, setMode] = useState('create'); // 'create' or 'join'
+  const [mode, setMode] = useState('join'); // 'join' or 'create'
   const [familyName, setFamilyName] = useState('');
   const [joinCode, setJoinCode] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  // Pending join request state
+  const [activePendingRequest, setActivePendingRequest] = useState(null);
+  const [initialChecking, setInitialChecking] = useState(() => Boolean(auth.currentUser));
+
+  // If user already has a familyId, redirect to dashboard
+  useEffect(() => {
+    if (userProfile?.familyId || userProfile?.FamilyID) {
+      navigate('/dashboard');
+    }
+  }, [userProfile, navigate]);
+
+  // Real-time listener for current user's pending join requests
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!user) return;
+
+    const q = query(
+      collection(db, 'joinRequests'),
+      where('userId', '==', user.uid),
+      where('status', '==', 'pending')
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        if (!snapshot.empty) {
+          const reqDoc = snapshot.docs[0];
+          setActivePendingRequest({ id: reqDoc.id, ...reqDoc.data() });
+        } else {
+          setActivePendingRequest(null);
+        }
+        setInitialChecking(false);
+      },
+      (err) => {
+        console.warn('Join requests listener error:', err);
+        setInitialChecking(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
 
   const generateFamilyCode = () => {
-    return 'FAM-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+    const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    let code = 'FAM-';
+    for (let i = 0; i < 4; i++) {
+      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return code;
   };
 
   const handleCreateFamily = async (e) => {
@@ -79,7 +131,7 @@ export default function JoinFamily() {
         updatedAt: serverTimestamp(),
       });
 
-      // 2. Associate current user profile with new FamilyID and Admin role
+      // 2. Associate current user profile with new familyId and promote to Admin
       await updateDoc(doc(db, 'users', user.uid), {
         familyId: familyId,
         FamilyID: familyId,
@@ -97,7 +149,7 @@ export default function JoinFamily() {
 
       setTimeout(() => {
         navigate('/dashboard');
-      }, 1000);
+      }, 900);
     } catch (err) {
       console.error('Failed to create family:', err);
       const msg = err.message || 'Failed to create household. Please check connection.';
@@ -113,14 +165,13 @@ export default function JoinFamily() {
     setError('');
     setSuccess('');
 
-    // Sanitize invite code input
     const formattedCode = joinCode.trim().toUpperCase();
     if (!formattedCode) {
       setError('Please enter your household invite code.');
       return;
     }
     if (formattedCode.length < 3 || formattedCode.length > 12) {
-      setError('Please enter a valid household invite code (typically 6-8 characters).');
+      setError('Please enter a valid household invite code (e.g. FAM-8X2Y).');
       return;
     }
 
@@ -133,19 +184,24 @@ export default function JoinFamily() {
         return;
       }
 
-      // Robust multi-strategy lookup:
-      // 1. Direct document ID match on FamilyAccount/{familyId}
+      // Check if user already has an active pending request
+      if (activePendingRequest) {
+        setError('You already have a pending join request awaiting admin approval.');
+        setLoading(false);
+        return;
+      }
+
+      // Validate that invite code matches an existing FamilyAccount
       let resolvedFamilyId = null;
-      let householdName = 'Family Household';
+      let resolvedFamilyName = 'Family Household';
 
       const familyDocRef = doc(db, 'FamilyAccount', formattedCode);
       const familyDocSnap = await getDoc(familyDocRef);
 
       if (familyDocSnap.exists()) {
         resolvedFamilyId = familyDocSnap.id;
-        householdName = familyDocSnap.data().familyName || householdName;
+        resolvedFamilyName = familyDocSnap.data().familyName || resolvedFamilyName;
       } else {
-        // 2. Query fallback where familyId attribute matches case-insensitively or formatted
         const q = query(
           collection(db, 'FamilyAccount'),
           where('familyId', '==', formattedCode)
@@ -155,7 +211,7 @@ export default function JoinFamily() {
         if (!querySnap.empty) {
           const matchedDoc = querySnap.docs[0];
           resolvedFamilyId = matchedDoc.id;
-          householdName = matchedDoc.data().familyName || householdName;
+          resolvedFamilyName = matchedDoc.data().familyName || resolvedFamilyName;
         }
       }
 
@@ -167,41 +223,24 @@ export default function JoinFamily() {
         return;
       }
 
-      // Determine joining member's role (defaults to 'Member' unless designated as Child)
-      const targetRole = userProfile?.intendedRole === 'Child' ? 'Child' : 'Member';
-
-      // Update user document with resolved household code
-      await updateDoc(doc(db, 'users', user.uid), {
+      // Write pending request document into joinRequests
+      await addDoc(collection(db, 'joinRequests'), {
         familyId: resolvedFamilyId,
-        FamilyID: resolvedFamilyId,
-        role: targetRole,
-        updatedAt: serverTimestamp(),
+        familyName: resolvedFamilyName,
+        userId: user.uid,
+        fullName: userProfile?.fullName || user.displayName || user.email.split('@')[0],
+        email: user.email,
+        requestedRole: 'Member',
+        status: 'pending',
+        createdAt: serverTimestamp(),
       });
 
-      // Update FamilyAccount members list
-      try {
-        await updateDoc(doc(db, 'FamilyAccount', resolvedFamilyId), {
-          members: arrayUnion(user.uid),
-          updatedAt: serverTimestamp(),
-        });
-      } catch (famUpdateErr) {
-        console.warn('FamilyAccount members array update warning:', famUpdateErr);
-      }
-
-      if (refreshProfile) {
-        await refreshProfile();
-      }
-
-      const successMsg = `Successfully joined "${householdName}"! 🎉`;
+      const successMsg = `Join request submitted! An admin will review and approve your membership.`;
       setSuccess(successMsg);
       showSuccess(successMsg);
-
-      setTimeout(() => {
-        navigate('/dashboard');
-      }, 1000);
     } catch (err) {
-      console.error('Join family error:', err);
-      const msg = err.message || 'Unable to join family. Please try again.';
+      console.error('Join family request error:', err);
+      const msg = err.message || 'Unable to submit join request. Please try again.';
       setError(msg);
       showError(msg);
     } finally {
@@ -209,215 +248,382 @@ export default function JoinFamily() {
     }
   };
 
+  const handleCancelPendingRequest = async () => {
+    if (!activePendingRequest) return;
+    setCancelling(true);
+    try {
+      await deleteDoc(doc(db, 'joinRequests', activePendingRequest.id));
+      setActivePendingRequest(null);
+      showSuccess('Join request cancelled. You can now enter another code.');
+    } catch (err) {
+      console.error('Cancel request error:', err);
+      showError('Failed to cancel request: ' + err.message);
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  if (initialChecking) {
+    return (
+      <AuthLayout
+        title="Household Onboarding"
+        subtitle="Checking household membership status..."
+        badge="Loading"
+      >
+        <div style={{ padding: '30px', textAlign: 'center' }}>
+          <div className="skeleton-shimmer" style={{ width: '100%', height: '80px', borderRadius: '12px' }} />
+        </div>
+      </AuthLayout>
+    );
+  }
+
   return (
     <AuthLayout
-      title={mode === 'create' ? 'Create New Household' : 'Join Existing Family'}
-      subtitle={
-        mode === 'create'
-          ? 'Set up a household hub and invite your spouse, kids, and family members.'
-          : 'Enter the code provided by your family admin to connect.'
+      title={
+        activePendingRequest
+          ? 'Join Request Pending'
+          : mode === 'create'
+          ? 'Create New Household'
+          : 'Join Existing Family'
       }
-      badge="Household Setup"
+      subtitle={
+        activePendingRequest
+          ? 'Your request has been submitted and is awaiting administrator verification.'
+          : mode === 'create'
+          ? 'Set up a household hub and invite your spouse, kids, and family members.'
+          : 'Enter the invite code provided by your family admin to request access.'
+      }
+      badge="Household Gateway"
     >
-      {/* Mode Switcher Pills */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: '8px',
-          marginBottom: '20px',
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            setMode('create');
-            setError('');
-          }}
+      {/* Informative Waiting State when Join Request is Pending */}
+      {activePendingRequest ? (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
           style={{
+            backgroundColor: 'rgba(251, 140, 0, 0.08)',
+            border: '2px solid rgba(251, 140, 0, 0.35)',
+            borderRadius: '16px',
+            padding: '20px',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px',
-            padding: '10px',
-            borderRadius: '10px',
-            border: mode === 'create' ? '2px solid var(--color-primary, #2E7D32)' : '1px solid var(--border-color, #E2E8F0)',
-            backgroundColor: mode === 'create' ? 'rgba(46, 125, 50, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
-            color: mode === 'create' ? 'var(--color-primary, #2E7D32)' : 'var(--text-secondary, #757575)',
-            fontWeight: mode === 'create' ? 700 : 500,
-            fontSize: '13px',
-            cursor: 'pointer',
+            flexDirection: 'column',
+            gap: '16px',
           }}
         >
-          <PlusCircle size={16} />
-          <span>New Family</span>
-        </button>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '14px' }}>
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '12px',
+                backgroundColor: 'rgba(251, 140, 0, 0.18)',
+                color: '#FB8C00',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Clock size={22} />
+            </div>
+            <div>
+              <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                Join request submitted!
+              </h3>
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary, #757575)', lineHeight: 1.4 }}>
+                An admin will review and approve your membership. Once approved, your dashboard will automatically unlock.
+              </p>
+            </div>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setMode('join');
-            setError('');
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px',
-            padding: '10px',
-            borderRadius: '10px',
-            border: mode === 'join' ? '2px solid var(--color-secondary, #42A5F5)' : '1px solid var(--border-color, #E2E8F0)',
-            backgroundColor: mode === 'join' ? 'rgba(66, 165, 245, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
-            color: mode === 'join' ? 'var(--color-secondary, #42A5F5)' : 'var(--text-secondary, #757575)',
-            fontWeight: mode === 'join' ? 700 : 500,
-            fontSize: '13px',
-            cursor: 'pointer',
-          }}
-        >
-          <Key size={16} />
-          <span>Use Invite Code</span>
-        </button>
-      </div>
-
-      {error && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '10px 14px',
-            backgroundColor: '#FFEBEE',
-            color: '#D32F2F',
-            borderRadius: '10px',
-            fontSize: '13px',
-            fontWeight: 500,
-            marginBottom: '1rem',
-            border: '1px solid #FFCDD2',
-          }}
-        >
-          <AlertCircle size={16} />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '12px 14px',
-            borderRadius: '10px',
-            backgroundColor: 'rgba(46, 125, 50, 0.12)',
-            border: '1px solid var(--color-primary, #2E7D32)',
-            color: 'var(--color-primary, #2E7D32)',
-            fontSize: '13px',
-            fontWeight: 600,
-            marginBottom: '16px',
-          }}
-        >
-          <CheckCircle2 size={18} />
-          <span>{success}</span>
-        </div>
-      )}
-
-      {mode === 'create' ? (
-        <form onSubmit={handleCreateFamily} style={{ display: 'flex', flexDirection: 'column' }}>
-          <FormInput
-            label="Household / Family Name"
-            icon={Home}
-            value={familyName}
-            onChange={(e) => {
-              setFamilyName(e.target.value);
-              if (error) setError('');
-            }}
-            placeholder="e.g. The Miller Family"
-            required
-            disabled={loading}
-          />
-
-          <motion.button
-            type="submit"
-            disabled={loading}
-            whileHover={{ scale: 1.01 }}
-            whileTap={{ scale: 0.98 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+          {/* Requested Family Details Box */}
+          <div
             style={{
-              height: '50px',
+              backgroundColor: 'var(--bg-surface, #FFFFFF)',
               borderRadius: '12px',
-              backgroundColor: 'var(--color-primary, #2E7D32)',
-              color: '#FFFFFF',
-              border: 'none',
-              fontSize: '15px',
-              fontWeight: 700,
-              cursor: loading ? 'wait' : 'pointer',
+              padding: '14px 16px',
+              border: '1px solid var(--border-color, #E2E8F0)',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              boxShadow: '0 4px 14px rgba(46, 125, 50, 0.3)',
-              marginTop: '8px',
+              flexDirection: 'column',
+              gap: '6px',
             }}
           >
-            <Home size={18} />
-            <span>{loading ? 'Initializing Household...' : 'Create Family Hub'}</span>
-          </motion.button>
-        </form>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+              <span style={{ color: 'var(--text-secondary, #757575)' }}>Target Household:</span>
+              <strong style={{ color: 'var(--text-primary, #212121)' }}>
+                {activePendingRequest.familyName || 'Family Household'}
+              </strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+              <span style={{ color: 'var(--text-secondary, #757575)' }}>Invite Code:</span>
+              <span
+                style={{
+                  fontFamily: 'monospace',
+                  fontWeight: 800,
+                  color: 'var(--color-primary, #2E7D32)',
+                  backgroundColor: 'rgba(46, 125, 50, 0.1)',
+                  padding: '2px 8px',
+                  borderRadius: '6px',
+                }}
+              >
+                {activePendingRequest.familyId}
+              </span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+              <span style={{ color: 'var(--text-secondary, #757575)' }}>Status:</span>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#FB8C00',
+                  backgroundColor: 'rgba(251, 140, 0, 0.15)',
+                  padding: '2px 8px',
+                  borderRadius: '10px',
+                  textTransform: 'uppercase',
+                }}
+              >
+                Awaiting Approval
+              </span>
+            </div>
+          </div>
+
+          {/* Cancel Request Button */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '4px' }}>
+            <button
+              type="button"
+              onClick={handleCancelPendingRequest}
+              disabled={cancelling}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#EF4444',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: cancelling ? 'wait' : 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '4px 0',
+              }}
+            >
+              <XCircle size={15} />
+              <span>{cancelling ? 'Cancelling...' : 'Cancel Request & Enter Different Code'}</span>
+            </button>
+          </div>
+        </motion.div>
       ) : (
-        <form onSubmit={handleJoinFamily} style={{ display: 'flex', flexDirection: 'column' }}>
-          <FormInput
-            label="Household Invite Code"
-            icon={Key}
-            value={joinCode}
-            onChange={(e) => {
-              setJoinCode(e.target.value.toUpperCase());
-              if (error) setError('');
-            }}
-            placeholder="e.g. FAM-8X2Y"
-            required
-            disabled={loading}
-          />
-
-          <motion.button
-            type="submit"
-            disabled={loading}
-            whileHover={{ scale: 1.01 }}
-            whileTap={{ scale: 0.98 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+        <>
+          {/* Mode Switcher Tabs */}
+          <div
             style={{
-              height: '50px',
-              borderRadius: '12px',
-              backgroundColor: 'var(--color-secondary, #42A5F5)',
-              color: '#FFFFFF',
-              border: 'none',
-              fontSize: '15px',
-              fontWeight: 700,
-              cursor: loading ? 'wait' : 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
               gap: '8px',
-              boxShadow: '0 4px 14px rgba(66, 165, 245, 0.3)',
-              marginTop: '8px',
+              marginBottom: '20px',
             }}
           >
-            <Users size={18} />
-            <span>{loading ? 'Verifying Invite Code...' : 'Join Household Unit'}</span>
-          </motion.button>
-        </form>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('join');
+                setError('');
+                setSuccess('');
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                padding: '10px',
+                borderRadius: '10px',
+                border: mode === 'join' ? '2px solid var(--color-secondary, #42A5F5)' : '1px solid var(--border-color, #E2E8F0)',
+                backgroundColor: mode === 'join' ? 'rgba(66, 165, 245, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
+                color: mode === 'join' ? 'var(--color-secondary, #42A5F5)' : 'var(--text-secondary, #757575)',
+                fontWeight: mode === 'join' ? 700 : 500,
+                fontSize: '13px',
+                cursor: 'pointer',
+              }}
+            >
+              <Key size={16} />
+              <span>Use Invite Code</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMode('create');
+                setError('');
+                setSuccess('');
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '8px',
+                padding: '10px',
+                borderRadius: '10px',
+                border: mode === 'create' ? '2px solid var(--color-primary, #2E7D32)' : '1px solid var(--border-color, #E2E8F0)',
+                backgroundColor: mode === 'create' ? 'rgba(46, 125, 50, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
+                color: mode === 'create' ? 'var(--color-primary, #2E7D32)' : 'var(--text-secondary, #757575)',
+                fontWeight: mode === 'create' ? 700 : 500,
+                fontSize: '13px',
+                cursor: 'pointer',
+              }}
+            >
+              <PlusCircle size={16} />
+              <span>New Family</span>
+            </button>
+          </div>
+
+          {error && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '10px 14px',
+                backgroundColor: '#FFEBEE',
+                color: '#D32F2F',
+                borderRadius: '10px',
+                fontSize: '13px',
+                fontWeight: 500,
+                marginBottom: '1rem',
+                border: '1px solid #FFCDD2',
+              }}
+            >
+              <AlertCircle size={16} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {success && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '12px 14px',
+                borderRadius: '10px',
+                backgroundColor: 'rgba(46, 125, 50, 0.12)',
+                border: '1px solid var(--color-primary, #2E7D32)',
+                color: 'var(--color-primary, #2E7D32)',
+                fontSize: '13px',
+                fontWeight: 600,
+                marginBottom: '16px',
+              }}
+            >
+              <CheckCircle2 size={18} />
+              <span>{success}</span>
+            </div>
+          )}
+
+          {mode === 'join' ? (
+            <form onSubmit={handleJoinFamily} style={{ display: 'flex', flexDirection: 'column' }}>
+              <FormInput
+                label="Household Invite Code"
+                icon={Key}
+                value={joinCode}
+                onChange={(e) => {
+                  setJoinCode(e.target.value.toUpperCase());
+                  if (error) setError('');
+                }}
+                placeholder="e.g. FAM-8X2Y"
+                required
+                disabled={loading}
+              />
+
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)', margin: '-4px 0 16px 0', lineHeight: 1.4 }}>
+                Ask your family administrator for their 6-character household invite code. Submitting sends a join request to the administrator.
+              </p>
+
+              <motion.button
+                type="submit"
+                disabled={loading}
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.98 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                style={{
+                  height: '50px',
+                  borderRadius: '12px',
+                  backgroundColor: 'var(--color-secondary, #42A5F5)',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  fontSize: '15px',
+                  fontWeight: 700,
+                  cursor: loading ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  boxShadow: '0 4px 14px rgba(66, 165, 245, 0.3)',
+                  marginTop: '4px',
+                }}
+              >
+                <Users size={18} />
+                <span>{loading ? 'Submitting Request...' : 'Submit Join Request'}</span>
+              </motion.button>
+            </form>
+          ) : (
+            <form onSubmit={handleCreateFamily} style={{ display: 'flex', flexDirection: 'column' }}>
+              <FormInput
+                label="Household / Family Name"
+                icon={Home}
+                value={familyName}
+                onChange={(e) => {
+                  setFamilyName(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder="e.g. The Miller Family"
+                required
+                disabled={loading}
+              />
+
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)', margin: '-4px 0 16px 0', lineHeight: 1.4 }}>
+                Creating a new household will promote your account to Household Administrator and generate an invite code for other members.
+              </p>
+
+              <motion.button
+                type="submit"
+                disabled={loading}
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.98 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+                style={{
+                  height: '50px',
+                  borderRadius: '12px',
+                  backgroundColor: 'var(--color-primary, #2E7D32)',
+                  color: '#FFFFFF',
+                  border: 'none',
+                  fontSize: '15px',
+                  fontWeight: 700,
+                  cursor: loading ? 'wait' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  boxShadow: '0 4px 14px rgba(46, 125, 50, 0.3)',
+                  marginTop: '4px',
+                }}
+              >
+                <Home size={18} />
+                <span>{loading ? 'Initializing Household...' : 'Create Family Hub'}</span>
+              </motion.button>
+            </form>
+          )}
+        </>
       )}
 
       <div style={{ marginTop: '24px', textAlign: 'center', fontSize: '13px', color: 'var(--text-secondary, #757575)' }}>
-        Already connected?{' '}
+        Have questions?{' '}
         <Link
-          to="/dashboard"
+          to="/login"
           style={{
             color: 'var(--color-primary, #2E7D32)',
             fontWeight: 700,
             textDecoration: 'none',
           }}
         >
-          Go to Dashboard
+          Return to Sign In
         </Link>
       </div>
     </AuthLayout>

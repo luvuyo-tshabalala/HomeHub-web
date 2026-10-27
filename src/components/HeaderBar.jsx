@@ -13,6 +13,7 @@ const ROUTE_TITLES = {
   '/budget/child': 'Child Pocket Money',
   '/calendar': 'Household Calendar',
   '/location': 'Safety Map & Location',
+  '/health': 'Family Health Vault',
   '/profile': 'Profile & Settings',
   '/join-family': 'Household Setup',
 };
@@ -28,7 +29,6 @@ export default function HeaderBar() {
   const currentTitle = ROUTE_TITLES[location.pathname] || 'HomeHub';
 
   const handleBack = () => {
-    // Invoke navigate(-1) when browser/route history exists, or fall back to /dashboard
     if (window.history.state && typeof window.history.state.idx === 'number' && window.history.state.idx > 0) {
       navigate(-1);
     } else {
@@ -51,6 +51,8 @@ export default function HeaderBar() {
       .substring(0, 2)
       .toUpperCase();
   };
+
+  const activeFamilyId = userProfile?.familyId || userProfile?.FamilyID;
 
   return (
     <header
@@ -115,7 +117,7 @@ export default function HeaderBar() {
             >
               HomeHub
             </span>
-            {userProfile?.FamilyID && (
+            {activeFamilyId && (
               <span
                 style={{
                   fontSize: '10px',
@@ -127,7 +129,7 @@ export default function HeaderBar() {
                   color: 'var(--text-secondary, #757575)',
                 }}
               >
-                {userProfile.FamilyID}
+                {activeFamilyId}
               </span>
             )}
           </div>
@@ -183,7 +185,7 @@ export default function HeaderBar() {
           </motion.div>
         </motion.button>
 
-        {/* Profile Avatar Chip */}
+        {/* Profile Avatar Chip with PhotoURL Support */}
         <motion.button
           whileTap={{ scale: 0.95 }}
           whileHover={{ scale: 1.04 }}
@@ -213,9 +215,19 @@ export default function HeaderBar() {
               justifyContent: 'center',
               fontWeight: 700,
               fontSize: '11px',
+              overflow: 'hidden',
+              flexShrink: 0,
             }}
           >
-            {getInitials(userProfile?.fullName)}
+            {userProfile?.photoURL ? (
+              <img
+                src={userProfile.photoURL}
+                alt={userProfile.fullName || 'User'}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            ) : (
+              getInitials(userProfile?.fullName)
+            )}
           </div>
           <span
             style={{
