@@ -1,10 +1,9 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { auth, db } from '../firebase/firebaseConfig';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { onAuthStateChanged } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 
-export const AuthContext = createContext();
+export const AuthContext = createContext(null);
 
 export function useAuth() {
   const context = useContext(AuthContext);
@@ -19,69 +18,84 @@ export function AuthProvider({ children }) {
   const [userProfile, setUserProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  // Helper to hydrate user profile from Firestore
+  const fetchUserProfile = useCallback(async (user) => {
+    if (!user) {
+      setUserProfile(null);
+      return;
+    }
+
+    try {
+      const userDocRef = doc(db, 'users', user.uid);
+      const userDoc = await getDoc(userDocRef);
+
+      if (userDoc.exists()) {
+        const data = userDoc.data();
+        const normalizedFamilyId = data.FamilyID || data.familyId || null;
+
+        setUserProfile({
+          ...data,
+          uid: user.uid,
+          userId: user.uid,
+          email: user.email,
+          familyId: normalizedFamilyId,
+          FamilyID: normalizedFamilyId,
+          role: data.role || (user.email === 'admin@homehub.com' ? 'Admin' : 'Member'),
+          fullName: data.fullName || user.displayName || (user.email === 'admin@homehub.com' ? 'System Administrator' : 'Family Member'),
+        });
+      } else {
+        // Fallback profile if Firestore user document does not exist yet
+        const defaultFamilyId = user.email === 'admin@homehub.com' ? 'FAM-DEFAULT' : null;
+        setUserProfile({
+          uid: user.uid,
+          userId: user.uid,
+          email: user.email,
+          familyId: defaultFamilyId,
+          FamilyID: defaultFamilyId,
+          role: user.email === 'admin@homehub.com' ? 'Admin' : 'Member',
+          fullName: user.displayName || (user.email === 'admin@homehub.com' ? 'System Administrator' : 'Household Member'),
+        });
+      }
+    } catch (error) {
+      console.warn('[AuthContext] Firestore profile fetch error (using fallback):', error);
+      const fallbackFamilyId = user.email === 'admin@homehub.com' ? 'FAM-DEFAULT' : null;
+      setUserProfile({
+        uid: user.uid,
+        userId: user.uid,
+        email: user.email,
+        familyId: fallbackFamilyId,
+        FamilyID: fallbackFamilyId,
+        role: user.email === 'admin@homehub.com' ? 'Admin' : 'Member',
+        fullName: user.displayName || 'Household Member',
+      });
+    }
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    if (auth.currentUser) {
+      await fetchUserProfile(auth.currentUser);
+    }
+  }, [fetchUserProfile]);
+
   useEffect(() => {
-    // Check if offline/dev bypass is set in sessionStorage
     const isBypass = sessionStorage.getItem('admin_bypass') === 'true';
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (user) {
         setCurrentUser(user);
-        try {
-          const userDoc = await getDoc(doc(db, 'users', user.uid));
-          if (userDoc.exists()) {
-            const data = userDoc.data();
-            const normalizedFamilyId = data.FamilyID || data.familyId || 'FAM-DEFAULT';
-            setUserProfile({
-              ...data,
-              uid: user.uid,
-              userId: user.uid,
-              FamilyID: normalizedFamilyId,
-              familyId: normalizedFamilyId,
-              role: data.role || (user.email === 'admin@homehub.com' ? 'Admin' : 'Member'),
-              fullName: data.fullName || (user.email === 'admin@homehub.com' ? 'System Administrator' : 'Family Member')
-            setUserProfile({
-              ...data,
-              // Normalize FamilyID casing so both FamilyID and familyId resolve
-              FamilyID: data.FamilyID || data.familyId || 'FAM-DEFAULT',
-              role: data.role || (user.email === 'admin@homehub.com' ? 'Admin' : 'Member')
-            });
-          } else {
-            // Default profile fallback for newly registered or default admin
-            setUserProfile({
-              uid: user.uid,
-              userId: user.uid,
-              FamilyID: 'FAM-DEFAULT',
-              familyId: 'FAM-DEFAULT',
-              FamilyID: 'FAM-DEFAULT',
-              role: user.email === 'admin@homehub.com' ? 'Admin' : 'Parent',
-              fullName: user.email === 'admin@homehub.com' ? 'System Administrator' : 'Household Member'
-            });
-          }
-        } catch (error) {
-          console.warn('Could not read user profile from Firestore:', error);
-          setUserProfile({
-            uid: user.uid,
-            userId: user.uid,
-            FamilyID: 'FAM-DEFAULT',
-            familyId: 'FAM-DEFAULT',
-            role: 'Parent',
-            fullName: user.displayName || 'Household Member'
-            FamilyID: 'FAM-DEFAULT',
-            role: 'Parent',
-            fullName: 'System Administrator'
-          });
-        }
+        await fetchUserProfile(user);
       } else if (isBypass) {
-        // Admin dev bypass session
-        setCurrentUser({ uid: 'admin-bypass-id', email: 'admin@homehub.com' });
+        // Dev bypass session
+        const bypassUser = { uid: 'admin-bypass-id', email: 'admin@homehub.com', displayName: 'System Administrator' };
+        setCurrentUser(bypassUser);
         setUserProfile({
           uid: 'admin-bypass-id',
           userId: 'admin-bypass-id',
-          FamilyID: 'FAM-DEFAULT',
+          email: 'admin@homehub.com',
           familyId: 'FAM-DEFAULT',
           FamilyID: 'FAM-DEFAULT',
           role: 'Admin',
-          fullName: 'System Administrator (Dev Bypass)'
+          fullName: 'System Administrator (Dev Bypass)',
         });
       } else {
         setCurrentUser(null);
@@ -91,16 +105,17 @@ export function AuthProvider({ children }) {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [fetchUserProfile]);
 
   const logout = async () => {
     try {
       await signOut(auth);
     } catch (err) {
-      console.warn('Sign out error:', err);
+      console.warn('[AuthContext] Sign out warning:', err);
     }
     sessionStorage.removeItem('admin_bypass');
     sessionStorage.removeItem('homehub_has_seen_splash');
+    sessionStorage.removeItem('user_role');
     setCurrentUser(null);
     setUserProfile(null);
   };
@@ -109,16 +124,13 @@ export function AuthProvider({ children }) {
     currentUser,
     userProfile,
     loading,
-    logout
-  const value = {
-    currentUser,
-    userProfile,
-    loading
+    logout,
+    refreshProfile,
   };
 
   return (
     <AuthContext.Provider value={value}>
-      {!loading && children}
+      {children}
     </AuthContext.Provider>
   );
 }

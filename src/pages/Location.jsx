@@ -111,7 +111,7 @@ export default function Location() {
             lat: defaultLoc.lat,
             lng: defaultLoc.lng,
             locationName: defaultLoc.locationName,
-            battery: 70 + (index * 8) % 30,
+            battery: 70 + ((index * 8) % 30),
             isLive: true,
             updatedAgo: `${(index + 1) * 3}m ago`
           });
@@ -156,10 +156,6 @@ export default function Location() {
         const { latitude, longitude } = position.coords;
         const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-        let addressText = `${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`;
-
-        try {
-        
         let addressText = `${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`;
 
         try {
@@ -208,7 +204,6 @@ export default function Location() {
         setCheckInStatus({
           type: 'success',
           message: successMsg
-          message: `Check-in recorded at ${time}`
         });
 
         confetti({
@@ -228,8 +223,6 @@ export default function Location() {
           message: errMsg
         });
         showWarning(errMsg);
-          message: 'Unable to retrieve location. Please grant browser permissions.'
-        });
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );
@@ -293,19 +286,6 @@ export default function Location() {
             <Navigation size={13} /> View All Family
           </button>
           {members.map((member) => (
-          <h1 className="location-heading">Location & Check-In</h1>
-          <p className="location-subheading">
-            Confirm your current location using your browser's geolocation services.
-          </p>
-        </header>
-
-        <section className="location-card">
-          <h2 className="card-title">Browser Check-In</h2>
-          <p className="card-description">
-            Share your live location with family members.
-          </p>
-          
-          <div className="action-row">
             <button
               key={member.id}
               className={`filter-chip ${focusedMemberId === member.id ? 'active' : ''}`}
@@ -321,7 +301,6 @@ export default function Location() {
               />
               {member.name}
               <span style={{ opacity: 0.75 }}>({member.battery}%)</span>
-              {checkingIn ? 'Locating...' : 'Check In Current Location'}
             </button>
           ))}
         </div>
@@ -474,26 +453,6 @@ export default function Location() {
               );
             })}
           </div>
-          {checkInStatus && (
-            <div className={`status-banner ${checkInStatus.type}`}>
-              {checkInStatus.message}
-            </div>
-          )}
-
-          {/* Active Live Location Display */}
-          {currentLocation && (
-            <div className="location-details-box">
-              <div className="detail-header">
-                <span className="badge success">Active Location</span>
-                <span className="meta-text">Updated at {currentLocation.time}</span>
-              </div>
-              <p className="location-address">{currentLocation.address}</p>
-              <div className="coords-row">
-                <span className="meta-text">Latitude: {currentLocation.lat}</span>
-                <span className="meta-text">Longitude: {currentLocation.lng}</span>
-              </div>
-            </div>
-          )}
         </section>
 
       </div>

@@ -1,21 +1,35 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { doc, setDoc, updateDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { 
+  doc, 
+  setDoc, 
+  updateDoc, 
+  getDoc, 
+  getDocs,
+  collection,
+  query,
+  where,
+  serverTimestamp,
+  arrayUnion
+} from 'firebase/firestore';
 import { auth, db } from '../firebase/firebaseConfig';
 import { 
   Home, 
   Key, 
   CheckCircle2, 
   PlusCircle, 
-  Users 
+  Users,
+  AlertCircle 
 } from 'lucide-react';
 import AuthLayout from '../components/AuthLayout';
 import FormInput from '../components/FormInput';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 
 export default function JoinFamily() {
   const navigate = useNavigate();
+  const { userProfile, refreshProfile } = useAuth();
   const { showSuccess, showError } = useToast();
 
   const [mode, setMode] = useState('create'); // 'create' or 'join'
@@ -26,7 +40,7 @@ export default function JoinFamily() {
   const [loading, setLoading] = useState(false);
 
   const generateFamilyCode = () => {
-    return Math.random().toString(36).substring(2, 8).toUpperCase();
+    return 'FAM-' + Math.random().toString(36).substring(2, 6).toUpperCase();
   };
 
   const handleCreateFamily = async (e) => {
@@ -60,7 +74,9 @@ export default function JoinFamily() {
         familyId: familyId,
         familyName: trimmedName,
         createdBy: user.uid,
+        members: [user.uid],
         dateCreated: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
 
       // 2. Associate current user profile with new FamilyID and Admin role
@@ -68,7 +84,12 @@ export default function JoinFamily() {
         familyId: familyId,
         FamilyID: familyId,
         role: 'Admin',
+        updatedAt: serverTimestamp(),
       });
+
+      if (refreshProfile) {
+        await refreshProfile();
+      }
 
       const successMsg = `Household "${trimmedName}" created! Invite code: ${familyId}`;
       setSuccess(successMsg);
@@ -76,10 +97,12 @@ export default function JoinFamily() {
 
       setTimeout(() => {
         navigate('/dashboard');
-      }, 1500);
+      }, 1000);
     } catch (err) {
-      setError(err.message || 'Failed to create household. Please check connection.');
-      showError('Failed to create household.');
+      console.error('Failed to create family:', err);
+      const msg = err.message || 'Failed to create household. Please check connection.';
+      setError(msg);
+      showError(msg);
     } finally {
       setLoading(false);
     }
@@ -90,13 +113,14 @@ export default function JoinFamily() {
     setError('');
     setSuccess('');
 
+    // Sanitize invite code input
     const formattedCode = joinCode.trim().toUpperCase();
     if (!formattedCode) {
       setError('Please enter your household invite code.');
       return;
     }
-    if (formattedCode.length < 4 || formattedCode.length > 10) {
-      setError('Please enter a valid household invite code (typically 6 characters).');
+    if (formattedCode.length < 3 || formattedCode.length > 12) {
+      setError('Please enter a valid household invite code (typically 6-8 characters).');
       return;
     }
 
@@ -109,34 +133,77 @@ export default function JoinFamily() {
         return;
       }
 
+      // Robust multi-strategy lookup:
+      // 1. Direct document ID match on FamilyAccount/{familyId}
+      let resolvedFamilyId = null;
+      let householdName = 'Family Household';
+
       const familyDocRef = doc(db, 'FamilyAccount', formattedCode);
       const familyDocSnap = await getDoc(familyDocRef);
 
-      if (!familyDocSnap.exists()) {
-        const errorMsg = 'No household found with that invite code. Please verify with your admin.';
+      if (familyDocSnap.exists()) {
+        resolvedFamilyId = familyDocSnap.id;
+        householdName = familyDocSnap.data().familyName || householdName;
+      } else {
+        // 2. Query fallback where familyId attribute matches case-insensitively or formatted
+        const q = query(
+          collection(db, 'FamilyAccount'),
+          where('familyId', '==', formattedCode)
+        );
+        const querySnap = await getDocs(q);
+
+        if (!querySnap.empty) {
+          const matchedDoc = querySnap.docs[0];
+          resolvedFamilyId = matchedDoc.id;
+          householdName = matchedDoc.data().familyName || householdName;
+        }
+      }
+
+      if (!resolvedFamilyId) {
+        const errorMsg = `No household found with invite code "${formattedCode}". Please verify with your family admin.`;
         setError(errorMsg);
         showError(errorMsg);
         setLoading(false);
         return;
       }
 
+      // Determine joining member's role (defaults to 'Member' unless designated as Child)
+      const targetRole = userProfile?.intendedRole === 'Child' ? 'Child' : 'Member';
+
+      // Update user document with resolved household code
       await updateDoc(doc(db, 'users', user.uid), {
-        familyId: formattedCode,
-        FamilyID: formattedCode,
-        role: 'Member',
+        familyId: resolvedFamilyId,
+        FamilyID: resolvedFamilyId,
+        role: targetRole,
+        updatedAt: serverTimestamp(),
       });
 
-      const householdData = familyDocSnap.data();
-      const successMsg = `Successfully joined "${householdData.familyName}"!`;
+      // Update FamilyAccount members list
+      try {
+        await updateDoc(doc(db, 'FamilyAccount', resolvedFamilyId), {
+          members: arrayUnion(user.uid),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (famUpdateErr) {
+        console.warn('FamilyAccount members array update warning:', famUpdateErr);
+      }
+
+      if (refreshProfile) {
+        await refreshProfile();
+      }
+
+      const successMsg = `Successfully joined "${householdName}"! 🎉`;
       setSuccess(successMsg);
       showSuccess(successMsg);
 
       setTimeout(() => {
         navigate('/dashboard');
-      }, 1500);
+      }, 1000);
     } catch (err) {
-      setError(err.message || 'Unable to join family. Please try again.');
-      showError('Unable to join family.');
+      console.error('Join family error:', err);
+      const msg = err.message || 'Unable to join family. Please try again.';
+      setError(msg);
+      showError(msg);
     } finally {
       setLoading(false);
     }
@@ -148,7 +215,7 @@ export default function JoinFamily() {
       subtitle={
         mode === 'create'
           ? 'Set up a household hub and invite your spouse, kids, and family members.'
-          : 'Enter the 6-character code provided by your family admin to connect.'
+          : 'Enter the code provided by your family admin to connect.'
       }
       badge="Household Setup"
     >
@@ -212,6 +279,27 @@ export default function JoinFamily() {
         </button>
       </div>
 
+      {error && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 14px',
+            backgroundColor: '#FFEBEE',
+            color: '#D32F2F',
+            borderRadius: '10px',
+            fontSize: '13px',
+            fontWeight: 500,
+            marginBottom: '1rem',
+            border: '1px solid #FFCDD2',
+          }}
+        >
+          <AlertCircle size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+
       {success && (
         <div
           style={{
@@ -246,7 +334,6 @@ export default function JoinFamily() {
             placeholder="e.g. The Miller Family"
             required
             disabled={loading}
-            error={error}
           />
 
           <motion.button
@@ -279,17 +366,16 @@ export default function JoinFamily() {
       ) : (
         <form onSubmit={handleJoinFamily} style={{ display: 'flex', flexDirection: 'column' }}>
           <FormInput
-            label="6-Character Household Code"
+            label="Household Invite Code"
             icon={Key}
             value={joinCode}
             onChange={(e) => {
               setJoinCode(e.target.value.toUpperCase());
               if (error) setError('');
             }}
-            placeholder="e.g. FAM-7A9"
+            placeholder="e.g. FAM-8X2Y"
             required
             disabled={loading}
-            error={error}
           />
 
           <motion.button

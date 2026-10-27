@@ -4,15 +4,17 @@ import { AuthProvider } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import MainLayout from './components/MainLayout';
+import PrivateRoute from './components/PrivateRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import JoinFamily from './pages/JoinFamily';
 import Dashboard from './pages/Dashboard';
 import Chores from './pages/Chores';
-import Budget from './pages/budget';
+import Budget from './pages/Budget';
 import ChildBudget from './pages/ChildBudget';
 import Calendar from './pages/Calendar';
-import Location from './pages/location';
+import Location from './pages/Location';
+import Health from './pages/Health';
 import Profile from './pages/Profile';
 
 export default function App() {
@@ -22,51 +24,33 @@ export default function App() {
         <AuthProvider>
           <BrowserRouter>
             <Routes>
-              {/* Standalone Authentication & Onboarding Routes */}
+              {/* Public Onboarding & Authentication Routes */}
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
               <Route path="/join-family" element={<JoinFamily />} />
 
-              {/* Main Application Routes wrapped with Universal Layout Shell */}
-              <Route element={<MainLayout />}>
-                <Route path="/" element={<Navigate to="/login" replace />} />
-                <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/chores" element={<Chores />} />
-                <Route path="/budget" element={<Budget />} />
-                <Route path="/budget/child" element={<ChildBudget />} />
-                <Route path="/calendar" element={<Calendar />} />
-                <Route path="/location" element={<Location />} />
-                <Route path="/profile" element={<Profile />} />
+              {/* Protected Application Routes Wrapped with Shell & Access Control */}
+              <Route element={<PrivateRoute />}>
+                <Route element={<MainLayout />}>
+                  <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/chores" element={<Chores />} />
+                  <Route path="/budget" element={<Budget />} />
+                  <Route path="/budget/child" element={<ChildBudget />} />
+                  <Route path="/calendar" element={<Calendar />} />
+                  <Route path="/location" element={<Location />} />
+                  <Route path="/health" element={<Health />} />
+                  <Route path="/profile" element={<Profile />} />
+                </Route>
               </Route>
 
-              {/* Catch-all Fallback */}
-              <Route path="*" element={<Navigate to="/login" replace />} />
+              {/* Unmatched / Catch-All Route Fallback */}
+              <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </BrowserRouter>
         </AuthProvider>
       </ToastProvider>
     </ThemeProvider>
-import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Chores from './pages/Chores';
-import Budget from './pages/Budget';
-import Calendar from './pages/Calendar';
-import Location from './pages/Location';
-
-export default function App() {
-  return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/chores" element={<Chores />} />
-          <Route path="/budget" element={<Budget />} />
-          <Route path="/calendar" element={<Calendar />} />
-          <Route path="/location" element={<Location />} />
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
   );
 }
+

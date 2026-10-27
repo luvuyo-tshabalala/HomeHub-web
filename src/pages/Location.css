@@ -33,8 +33,6 @@
 .location-heading {
   color: var(--text-primary, #212121);
   font-size: 26px;
-  color: #212121; /* High-contrast Dark Grey */
-  font-size: 28px;
   font-weight: 700;
   margin: 0 0 4px 0;
   letter-spacing: -0.02em;
@@ -72,6 +70,26 @@
   color: var(--color-primary, #2E7D32);
 }
 
+.live-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--color-primary, #2E7D32);
+  box-shadow: 0 0 8px var(--color-primary, #2E7D32);
+  animation: pulseLiveDot 2s infinite ease-in-out;
+}
+
+@keyframes pulseLiveDot {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.4);
+    opacity: 0.6;
+  }
+}
+
 /* Main Grid Layout */
 .location-grid-layout {
   display: grid;
@@ -91,16 +109,6 @@
   background-color: var(--bg-surface, #FFFFFF);
   border-radius: 16px;
   border: 1px solid var(--border-color, #E2E8F0);
-  color: #757575; /* Secondary Medium Grey */
-  font-size: 16px;
-  margin: 0;
-}
-
-/* Cards & Surfaces */
-.location-card {
-  background-color: #FFFFFF; /* Surface Card */
-  border-radius: 8px;
-  border: 1px solid #E0E0E0; /* Neutral Border */
   padding: 24px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.03);
   transition: background-color 0.25s ease, border-color 0.25s ease;
@@ -193,8 +201,6 @@
 }
 
 .member-info-left {
-/* Actions & Buttons */
-.action-row {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -404,20 +410,6 @@
   background-color: var(--bg-surface-subtle, #FAFAFA);
   border: 1px solid var(--border-color, #E2E8F0);
   border-radius: 12px;
-  background-color: #2E7D32; /* Emerald Green */
-}
-
-.status-banner.warning {
-  background-color: #FB8C00; /* Warm Orange Urgency */
-}
-
-/* Live Location Display Box */
-.location-details-box {
-  margin-top: 20px;
-  padding: 16px;
-  background-color: #FAFAFA; /* Input Fill Backdrop */
-  border: 1px solid #E0E0E0;
-  border-radius: 6px;
 }
 
 .detail-header {
@@ -441,6 +433,33 @@
   margin-top: 6px;
   color: var(--text-secondary, #757575);
   font-size: 12px;
+}
+
+/* Badges & Meta */
+.badge {
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.badge.success {
+  background-color: #2E7D32;
+}
+
+.badge.info {
+  background-color: #42A5F5;
+}
+
+.badge.warning {
+  background-color: #FB8C00;
+}
+
+.meta-text {
+  font-size: 12px;
+  color: var(--text-secondary, #757575);
 }
 
 /* =========================================================================
@@ -493,21 +512,6 @@
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  color: #212121;
-  font-size: 15px;
-  font-weight: 600;
-  margin: 8px 0;
-  line-height: 1.4;
-}
-
-.coords-row {
-  display: flex;
-  gap: 16px;
-  margin-top: 8px;
-}
-
-/* Badges & Meta Text */
-.badge {
   color: #FFFFFF;
   font-weight: 700;
   font-size: 14px;
@@ -560,16 +564,6 @@
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
-.badge.success {
-  background-color: #2E7D32;
-}
-
-.badge.info {
-  background-color: #42A5F5;
-}
-
-.badge.warning {
-  background-color: #FB8C00;
 }
 
 .popup-avatar {

@@ -54,41 +54,50 @@ export default function Leaderboard({ familyId: propFamilyId }) {
 
   // Real-time listener for family members and their live points
   useEffect(() => {
-    if (!familyId) return;
+    if (!familyId) {
+      setMembers([]);
+      setLoading(false);
+      return;
+    }
 
-    const q = query(
-      collection(db, 'users'),
-      where('familyId', '==', familyId)
-    );
+    const usersRef = collection(db, 'users');
+    const q1 = query(usersRef, where('familyId', '==', familyId));
+    const q2 = query(usersRef, where('FamilyID', '==', familyId));
 
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data();
-          return {
-            id: docSnap.id,
-            fullName: data.fullName || data.displayName || data.email?.split('@')[0] || 'Member',
-            role: data.role || 'Member',
-            points: Number(data.points) || 0,
-            completedChoresCount: Number(data.completedChoresCount) || 0,
-            avatarBadge: data.avatarBadge || '🌟 Star Explorer',
-            isCurrentUser: docSnap.id === (currentUser?.uid || userProfile?.uid),
-          };
+    const handleDocs = (docs) => {
+      const memberMap = new Map();
+
+      docs.forEach((docSnap) => {
+        const data = docSnap.data();
+        memberMap.set(docSnap.id, {
+          id: docSnap.id,
+          fullName: data.fullName || data.displayName || data.email?.split('@')[0] || 'Member',
+          role: data.role || 'Member',
+          points: Number(data.points) || 0,
+          completedChoresCount: Number(data.completedChoresCount) || 0,
+          avatarBadge: data.avatarBadge || '🌟 Star Explorer',
+          isCurrentUser: docSnap.id === (currentUser?.uid || userProfile?.uid),
         });
+      });
 
-        // Sort descending by points
-        list.sort((a, b) => b.points - a.points);
-        setMembers(list);
-        setLoading(false);
-      },
-      (err) => {
-        console.warn('Leaderboard fetch warning:', err);
-        setLoading(false);
-      }
-    );
+      const list = Array.from(memberMap.values());
+      // Sort descending by points
+      list.sort((a, b) => b.points - a.points);
+      setMembers(list);
+      setLoading(false);
+    };
 
-    return () => unsubscribe();
+    const unsub1 = onSnapshot(q1, (snap) => handleDocs(snap.docs), (err) => {
+      console.warn('Leaderboard fetch warning:', err);
+      setLoading(false);
+    });
+
+    const unsub2 = onSnapshot(q2, (snap) => handleDocs(snap.docs), () => {});
+
+    return () => {
+      unsub1();
+      unsub2();
+    };
   }, [familyId, currentUser, userProfile]);
 
   const currentUserPoints = userProfile?.points || (members.find((m) => m.isCurrentUser)?.points || 0);
@@ -606,4 +615,3 @@ export default function Leaderboard({ familyId: propFamilyId }) {
     </div>
   );
 }
-
