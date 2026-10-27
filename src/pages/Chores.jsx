@@ -9,6 +9,7 @@ import {
   Plus, 
   User, 
   Star, 
+  AlertCircle,
   Filter
 } from 'lucide-react';
 import { 
@@ -29,6 +30,9 @@ import { triggerChoreCelebration } from '../utils/celebration';
 export default function Chores() {
   const { currentUser, userProfile } = useAuth();
   const { showSuccess, showError } = useToast();
+
+export default function Chores() {
+  const { currentUser, userProfile } = useAuth();
   const familyId = userProfile?.FamilyID;
   const isParent = userProfile?.role === 'Parent' || userProfile?.role === 'Admin';
 
@@ -109,6 +113,8 @@ export default function Chores() {
     } catch (error) {
       console.error("Error updating chore status:", error);
       showError("Failed to update chore status.");
+    } catch (error) {
+      console.error("Error updating chore status:", error);
     }
   };
 
@@ -165,6 +171,9 @@ export default function Chores() {
           >
             <Plus size={18} style={{ marginRight: 6 }} /> Assign New Chore
           </motion.button>
+          <button style={styles.primaryButton} onClick={() => setIsModalOpen(true)}>
+            <Plus size={18} style={{ marginRight: 6 }} /> Assign New Chore
+          </button>
         )}
       </div>
 
@@ -173,6 +182,7 @@ export default function Chores() {
         <div style={styles.rewardHeader}>
           <div style={styles.rewardIconBadge}>
             <Award size={28} color="var(--color-primary, #2E7D32)" />
+            <Award size={28} color="#2E7D32" />
           </div>
           <div>
             <h2 style={styles.rewardTitle}>Family Rewards Dashboard</h2>
@@ -183,6 +193,7 @@ export default function Chores() {
           <div style={styles.statBox}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <Star size={18} color="var(--color-accent, #FB8C00)" />
+              <Star size={18} color="#FB8C00" />
               <span style={styles.statLabel}>Total Completed Points</span>
             </div>
             <span style={styles.statValueText}>{totalEarnedPoints} PTS</span>
@@ -193,6 +204,10 @@ export default function Chores() {
               <span style={styles.statLabel}>Available Pending Points</span>
             </div>
             <span style={{ ...styles.statValueText, color: 'var(--color-secondary, #42A5F5)' }}>{pendingPoints} PTS</span>
+              <Clock size={18} color="#42A5F5" />
+              <span style={styles.statLabel}>Available Pending Points</span>
+            </div>
+            <span style={{ ...styles.statValueText, color: '#42A5F5' }}>{pendingPoints} PTS</span>
           </div>
         </div>
       </div>
@@ -200,6 +215,7 @@ export default function Chores() {
       {/* Filter Toolbar */}
       <div style={styles.filterBar}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary, #757575)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#757575' }}>
           <Filter size={16} />
           <span style={{ fontSize: 14, fontWeight: 500 }}>Filter Status:</span>
         </div>
@@ -224,6 +240,7 @@ export default function Chores() {
         {filteredChores.length === 0 ? (
           <div style={styles.emptyState}>
             <p style={{ margin: 0, color: 'var(--text-secondary, #757575)' }}>No chores found for this status.</p>
+            <p style={{ margin: 0, color: '#757575' }}>No chores found for this status.</p>
           </div>
         ) : (
           filteredChores.map((chore) => {
@@ -253,11 +270,27 @@ export default function Chores() {
                       <Circle size={24} color="var(--text-secondary, #757575)" />
                     )}
                   </motion.button>
+              <div key={chore.id} style={styles.choreCard}>
+                <div style={styles.choreLeft}>
+                  <button 
+                    onClick={() => handleStatusToggle(chore)}
+                    style={styles.iconToggleButton}
+                    title="Click to advance status"
+                  >
+                    {isCompleted ? (
+                      <CheckCircle2 size={24} color="#2E7D32" />
+                    ) : isInProgress ? (
+                      <Clock size={24} color="#FB8C00" />
+                    ) : (
+                      <Circle size={24} color="#757575" />
+                    )}
+                  </button>
                   <div>
                     <h3 style={{
                       ...styles.choreTaskTitle,
                       textDecoration: isCompleted ? 'line-through' : 'none',
                       color: isCompleted ? 'var(--text-secondary, #757575)' : 'var(--text-primary, #212121)'
+                      color: isCompleted ? '#757575' : '#212121'
                     }}>
                       {chore.title}
                     </h3>
@@ -269,6 +302,11 @@ export default function Chores() {
                       {chore.dueDate && (
                         <span style={styles.metaItem}>
                           <Clock size={14} style={{ marginRight: 4, color: 'var(--color-accent, #FB8C00)' }} />
+                        {chore.assignedTo}
+                      </span>
+                      {chore.dueDate && (
+                        <span style={styles.metaItem}>
+                          <AlertCircle size={14} style={{ marginRight: 4, color: '#FB8C00' }} />
                           Due: {chore.dueDate}
                         </span>
                       )}
@@ -294,6 +332,20 @@ export default function Chores() {
                   </div>
                 </div>
               </motion.div>
+                  <span style={{
+                    ...styles.statusBadge,
+                    backgroundColor: isCompleted ? '#E8F5E9' : isInProgress ? '#FFF3E0' : '#FAFAFA',
+                    color: isCompleted ? '#2E7D32' : isInProgress ? '#FB8C00' : '#757575',
+                    borderColor: isCompleted ? '#A5D6A7' : isInProgress ? '#FFE0B2' : '#E0E0E0'
+                  }}>
+                    {chore.status}
+                  </span>
+                  <div style={styles.pointsBadge}>
+                    <Star size={14} color="#FB8C00" fill="#FB8C00" />
+                    <span>+{chore.points} PTS</span>
+                  </div>
+                </div>
+              </div>
             );
           })
         )}
@@ -304,6 +356,11 @@ export default function Chores() {
         <div style={styles.modalOverlay} onClick={() => setIsModalOpen(false)}>
           <div style={styles.modalContent} onClick={(e) => e.stopPropagation()}>
             <h2 style={styles.modalTitle}>Assign New Chore</h2>
+      {/* Modal: Create Chore */}
+      {isModalOpen && (
+        <div style={styles.modalOverlay}>
+          <div style={styles.modalContent}>
+            <h2 style={styles.modalTitle}>Assign New Chore Task</h2>
             <form onSubmit={handleCreateChore}>
               <div style={styles.formGroup}>
                 <label style={styles.label}>Chore Title</label>
@@ -315,6 +372,23 @@ export default function Chores() {
                   style={styles.input}
                   required
                   autoFocus
+                  required
+                  placeholder="e.g., Clean Kitchen & Load Dishwasher"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  style={styles.input}
+                />
+              </div>
+
+              <div style={styles.formGroup}>
+                <label style={styles.label}>Assign To (Member Name)</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g., Alex"
+                  value={assignedTo}
+                  onChange={(e) => setAssignedTo(e.target.value)}
+                  style={styles.input}
                 />
               </div>
 
@@ -352,6 +426,14 @@ export default function Chores() {
                     value={familyId || 'FAM-DEFAULT'}
                     disabled
                     style={styles.input}
+                  <label style={styles.label}>Reward Points</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={points}
+                    onChange={(e) => setPoints(e.target.value)}
+                    style={styles.input}
                   />
                 </div>
                 <div style={{ ...styles.formGroup, flex: 1 }}>
@@ -380,6 +462,9 @@ export default function Chores() {
                 >
                   Save Chore
                 </motion.button>
+                <button type="submit" style={styles.primaryButton}>
+                  Save Chore
+                </button>
               </div>
             </form>
           </div>
@@ -395,6 +480,8 @@ const styles = {
     padding: '24px',
     backgroundColor: 'transparent',
     minHeight: '100%',
+    backgroundColor: '#F5F5F5',
+    minHeight: '100vh',
     fontFamily: 'Inter, system-ui, sans-serif'
   },
   header: {
@@ -404,21 +491,25 @@ const styles = {
     marginBottom: '24px',
     flexWrap: 'wrap',
     gap: '12px'
+    marginBottom: '24px'
   },
   title: {
     fontSize: '24px',
     fontWeight: '700',
     color: 'var(--text-primary, #212121)',
+    color: '#212121',
     margin: 0
   },
   subtitle: {
     fontSize: '14px',
     color: 'var(--text-secondary, #757575)',
+    color: '#757575',
     marginTop: '4px',
     margin: 0
   },
   primaryButton: {
     backgroundColor: 'var(--color-primary, #2E7D32)',
+    backgroundColor: '#2E7D32',
     color: '#FFFFFF',
     border: 'none',
     borderRadius: '8px',
@@ -433,6 +524,9 @@ const styles = {
     backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     color: 'var(--text-primary, #212121)',
     border: '1px solid var(--border-color, #E0E0E0)',
+    backgroundColor: '#FAFAFA',
+    color: '#212121',
+    border: '1px solid #E0E0E0',
     borderRadius: '8px',
     padding: '10px 16px',
     fontWeight: '600',
@@ -444,6 +538,10 @@ const styles = {
     borderRadius: '12px',
     padding: '20px',
     border: '1px solid var(--border-color, #E0E0E0)',
+    backgroundColor: '#FFFFFF',
+    borderRadius: '12px',
+    padding: '20px',
+    border: '1px solid #E0E0E0',
     marginBottom: '24px',
     boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
   },
@@ -455,6 +553,7 @@ const styles = {
   },
   rewardIconBadge: {
     backgroundColor: 'rgba(46, 125, 50, 0.12)',
+    backgroundColor: '#E8F5E9',
     padding: '10px',
     borderRadius: '10px'
   },
@@ -462,11 +561,13 @@ const styles = {
     fontSize: '18px',
     fontWeight: '600',
     color: 'var(--text-primary, #212121)',
+    color: '#212121',
     margin: 0
   },
   rewardSubtitle: {
     fontSize: '13px',
     color: 'var(--text-secondary, #757575)',
+    color: '#757575',
     margin: 0
   },
   rewardStatsGrid: {
@@ -477,6 +578,8 @@ const styles = {
   statBox: {
     backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     border: '1px solid var(--border-color, #E0E0E0)',
+    backgroundColor: '#FAFAFA',
+    border: '1px solid #E0E0E0',
     borderRadius: '8px',
     padding: '12px 16px',
     display: 'flex',
@@ -486,12 +589,14 @@ const styles = {
   statLabel: {
     fontSize: '13px',
     color: 'var(--text-secondary, #757575)',
+    color: '#757575',
     fontWeight: '500'
   },
   statValueText: {
     fontSize: '20px',
     fontWeight: '700',
     color: 'var(--color-primary, #2E7D32)'
+    color: '#2E7D32'
   },
   filterBar: {
     display: 'flex',
@@ -505,6 +610,9 @@ const styles = {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
     border: '1px solid var(--border-color, #E0E0E0)',
     color: 'var(--text-secondary, #757575)',
+    backgroundColor: '#FFFFFF',
+    border: '1px solid #E0E0E0',
+    color: '#757575',
     borderRadius: '20px',
     padding: '6px 14px',
     fontSize: '13px',
@@ -515,6 +623,9 @@ const styles = {
     backgroundColor: 'var(--color-primary, #2E7D32)',
     color: '#FFFFFF',
     borderColor: 'var(--color-primary, #2E7D32)'
+    backgroundColor: '#2E7D32',
+    color: '#FFFFFF',
+    borderColor: '#2E7D32'
   },
   choreList: {
     display: 'flex',
@@ -525,6 +636,9 @@ const styles = {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
     borderRadius: '10px',
     border: '1px solid var(--border-color, #E0E0E0)',
+    backgroundColor: '#FFFFFF',
+    borderRadius: '10px',
+    border: '1px solid #E0E0E0',
     padding: '16px',
     display: 'flex',
     justifyContent: 'space-between',
@@ -557,6 +671,7 @@ const styles = {
   metaItem: {
     fontSize: '12px',
     color: 'var(--text-secondary, #757575)',
+    color: '#757575',
     display: 'flex',
     alignItems: 'center'
   },
@@ -578,6 +693,8 @@ const styles = {
     gap: '4px',
     backgroundColor: 'rgba(251, 140, 0, 0.12)',
     color: 'var(--color-accent, #FB8C00)',
+    backgroundColor: '#FFF8E1',
+    color: '#FB8C00',
     padding: '4px 10px',
     borderRadius: '12px',
     fontSize: '12px',
@@ -590,6 +707,14 @@ const styles = {
     textAlign: 'center',
     borderRadius: '10px',
     border: '1px dashed var(--border-color, #E0E0E0)'
+    border: '1px solid #FFE0B2'
+  },
+  emptyState: {
+    backgroundColor: '#FFFFFF',
+    padding: '32px',
+    textAlign: 'center',
+    borderRadius: '10px',
+    border: '1px dashed #E0E0E0'
   },
   modalOverlay: {
     position: 'fixed',
@@ -612,11 +737,25 @@ const styles = {
     padding: '24px',
     boxShadow: '0 10px 30px rgba(0,0,0,0.2)',
     border: '1px solid var(--border-color, #E0E0E0)'
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 1000
+  },
+  modalContent: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: '12px',
+    width: '100%',
+    maxWidth: '480px',
+    padding: '24px',
+    boxShadow: '0 4px 20px rgba(0,0,0,0.15)'
   },
   modalTitle: {
     fontSize: '18px',
     fontWeight: '700',
     color: 'var(--text-primary, #212121)',
+    color: '#212121',
     marginBottom: '16px',
     marginTop: 0
   },
@@ -634,6 +773,7 @@ const styles = {
     fontSize: '13px',
     fontWeight: '600',
     color: 'var(--text-primary, #212121)'
+    color: '#212121'
   },
   input: {
     padding: '10px 12px',
@@ -645,6 +785,10 @@ const styles = {
     outline: 'none',
     boxSizing: 'border-box',
     width: '100%'
+    border: '1px solid #E0E0E0',
+    backgroundColor: '#FAFAFA',
+    fontSize: '14px',
+    outline: 'none'
   },
   modalActions: {
     display: 'flex',
