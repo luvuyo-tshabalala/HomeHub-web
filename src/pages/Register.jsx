@@ -12,7 +12,8 @@ import {
   EyeOff, 
   ShieldCheck, 
   UserPlus,
-  Users
+  Users,
+  AlertCircle
 } from 'lucide-react';
 import AuthLayout from '../components/AuthLayout';
 import FormInput from '../components/FormInput';
@@ -26,7 +27,7 @@ export default function Register() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [role, setRole] = useState('Parent');
+  const [selectedRoleType, setSelectedRoleType] = useState('Parent'); // 'Parent' | 'Child'
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const [showPassword, setShowPassword] = useState(false);
@@ -116,17 +117,25 @@ export default function Register() {
       );
       const user = userCredential.user;
 
+      // Role-Based Access Control Sanitization:
+      // In compliance with Firestore rules, initial registrations must have role 'Member'
+      // and familyId null. Minors are strictly prohibited from role escalation.
+      const sanitizedRole = 'Member';
+
       await setDoc(doc(db, 'users', user.uid), {
         userId: user.uid,
         fullName: fullName.trim(),
         email: user.email,
-        role: role,
+        role: sanitizedRole,
+        intendedRole: selectedRoleType === 'Child' ? 'Child' : 'Parent',
         familyId: null,
+        FamilyID: null,
         privacyConsent: true,
         createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
 
-      showSuccess('Account created! Let us set up your household code 🎉');
+      showSuccess('Account created! Proceeding to household onboarding 🎉');
       navigate('/join-family');
     } catch (err) {
       let msg = 'Registration failed. Please try again.';
@@ -136,6 +145,8 @@ export default function Register() {
         msg = 'The email address format is invalid.';
       } else if (err.code === 'auth/weak-password') {
         msg = 'The password is too weak. Please use a stronger combination.';
+      } else if (err.message) {
+        msg = err.message;
       }
       setError(msg);
       showError(msg);
@@ -150,6 +161,27 @@ export default function Register() {
       subtitle="Join HomeHub to delegate chores, share budgets, and keep family in sync."
       badge="Onboarding"
     >
+      {error && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 14px',
+            backgroundColor: '#FFEBEE',
+            color: '#D32F2F',
+            borderRadius: '10px',
+            fontSize: '13px',
+            fontWeight: 500,
+            marginBottom: '1rem',
+            border: '1px solid #FFCDD2',
+          }}
+        >
+          <AlertCircle size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+
       <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column' }}>
         <FormInput
           label="Full Legal Name"
@@ -180,7 +212,7 @@ export default function Register() {
           disabled={loading}
         />
 
-        {/* Family Role Selector */}
+        {/* Family Role Intent Selector with RBAC guidance */}
         <div style={{ marginBottom: '16px' }}>
           <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary, #757575)', marginBottom: '8px' }}>
             Household Role
@@ -188,7 +220,7 @@ export default function Register() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <button
               type="button"
-              onClick={() => setRole('Parent')}
+              onClick={() => setSelectedRoleType('Parent')}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -196,21 +228,21 @@ export default function Register() {
                 gap: '8px',
                 padding: '12px',
                 borderRadius: '12px',
-                border: role === 'Parent' ? '2px solid var(--color-primary, #2E7D32)' : '1px solid var(--border-color, #E2E8F0)',
-                backgroundColor: role === 'Parent' ? 'rgba(46, 125, 50, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
-                color: role === 'Parent' ? 'var(--color-primary, #2E7D32)' : 'var(--text-secondary, #757575)',
-                fontWeight: role === 'Parent' ? 700 : 500,
+                border: selectedRoleType === 'Parent' ? '2px solid var(--color-primary, #2E7D32)' : '1px solid var(--border-color, #E2E8F0)',
+                backgroundColor: selectedRoleType === 'Parent' ? 'rgba(46, 125, 50, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
+                color: selectedRoleType === 'Parent' ? 'var(--color-primary, #2E7D32)' : 'var(--text-secondary, #757575)',
+                fontWeight: selectedRoleType === 'Parent' ? 700 : 500,
                 fontSize: '13px',
                 cursor: 'pointer',
               }}
             >
               <ShieldCheck size={18} />
-              <span>Parent / Admin</span>
+              <span>Parent / Guardian</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setRole('Child')}
+              onClick={() => setSelectedRoleType('Child')}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -218,10 +250,10 @@ export default function Register() {
                 gap: '8px',
                 padding: '12px',
                 borderRadius: '12px',
-                border: role === 'Child' ? '2px solid var(--color-secondary, #42A5F5)' : '1px solid var(--border-color, #E2E8F0)',
-                backgroundColor: role === 'Child' ? 'rgba(66, 165, 245, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
-                color: role === 'Child' ? 'var(--color-secondary, #42A5F5)' : 'var(--text-secondary, #757575)',
-                fontWeight: role === 'Child' ? 700 : 500,
+                border: selectedRoleType === 'Child' ? '2px solid var(--color-secondary, #42A5F5)' : '1px solid var(--border-color, #E2E8F0)',
+                backgroundColor: selectedRoleType === 'Child' ? 'rgba(66, 165, 245, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
+                color: selectedRoleType === 'Child' ? 'var(--color-secondary, #42A5F5)' : 'var(--text-secondary, #757575)',
+                fontWeight: selectedRoleType === 'Child' ? 700 : 500,
                 fontSize: '13px',
                 cursor: 'pointer',
               }}
@@ -230,6 +262,11 @@ export default function Register() {
               <span>Child / Member</span>
             </button>
           </div>
+          <span style={{ display: 'block', fontSize: '11px', color: 'var(--text-secondary, #757575)', marginTop: '6px' }}>
+            {selectedRoleType === 'Child' 
+              ? '🛡️ Protected minor profile. Administrative privileges are restricted.' 
+              : '🔑 Household administrator privileges will be assigned upon family hub creation.'}
+          </span>
         </div>
 
         <FormInput
@@ -295,7 +332,6 @@ export default function Register() {
           autoComplete="new-password"
           required
           disabled={loading}
-          error={error}
           rightAction={
             <button
               type="button"

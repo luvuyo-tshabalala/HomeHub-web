@@ -54,6 +54,7 @@ html, body {
   padding: 0;
   width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -63,6 +64,7 @@ html, body {
 
 #root {
   min-height: 100vh;
+  min-height: 100dvh;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -111,13 +113,15 @@ button:focus-visible {
 
 .dark .chores-container,
 .dark .location-canvas,
-.dark .calendar-canvas {
+.dark .calendar-canvas,
+.dark .health-canvas {
   background-color: var(--bg-primary) !important;
 }
 
 .dark .chores-title,
 .dark .location-heading,
 .dark .calendar-heading,
+.dark .health-heading,
 .dark .card-title,
 .dark .reward-title,
 .dark .chore-task-title,
@@ -132,6 +136,7 @@ button:focus-visible {
 .dark .chores-subtitle,
 .dark .location-subheading,
 .dark .calendar-subheading,
+.dark .health-subheading,
 .dark .reward-subtitle,
 .dark .stat-label,
 .dark .meta-item,
@@ -146,7 +151,9 @@ button:focus-visible {
 .dark .reward-card,
 .dark .chore-card,
 .dark .location-card,
+.dark .location-surface-card,
 .dark .surface-card,
+.dark .health-card,
 .dark .modal-content,
 .dark .modal-container,
 .dark .empty-state,
@@ -160,6 +167,8 @@ button:focus-visible {
 .dark .calendar-day,
 .dark .meal-row,
 .dark .location-details-box,
+.dark .safe-zone-card,
+.dark .member-tracking-card,
 .dark .filter-chip,
 .dark .form-input,
 .dark .form-select,
