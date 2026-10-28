@@ -11,7 +11,10 @@ import {
   User, 
   X, 
   Trash2, 
-  Filter 
+  Edit3, 
+  Filter, 
+  Clock, 
+  ShieldAlert 
 } from 'lucide-react';
 import { 
   collection, 
@@ -19,6 +22,7 @@ import {
   where, 
   onSnapshot, 
   addDoc, 
+  updateDoc, 
   deleteDoc, 
   doc, 
   serverTimestamp 
@@ -35,16 +39,28 @@ const RECORD_CATEGORIES = [
   { value: 'General', label: 'General Health Note', icon: Activity, color: '#F59E0B' },
 ];
 
+const STATUS_OPTIONS = [
+  'Active Medication',
+  'Upcoming Checkup',
+  'Allergy Alert',
+  'Refill Due Soon',
+  'Verified Routine',
+  'Archived / Completed'
+];
+
+const PRIORITY_OPTIONS = ['Normal', 'Medium', 'High'];
+
 export default function Health() {
-  const { userProfile, currentUser } = useAuth();
+  const { userProfile } = useAuth();
   const { showSuccess, showError, showWarning } = useToast();
 
   const activeFamilyId = userProfile?.familyId || userProfile?.FamilyID;
-  const isAdmin = userProfile?.role === 'Admin' || userProfile?.role === 'Parent' || currentUser?.role === 'Admin' || currentUser?.role === 'Parent';
 
   const [records, setRecords] = useState([]);
+  const [familyMembers, setFamilyMembers] = useState([]);
   const [filterCategory, setFilterCategory] = useState('All');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingRecordId, setEditingRecordId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
 
   // Form State
@@ -52,17 +68,23 @@ export default function Health() {
   const [member, setMember] = useState('');
   const [category, setCategory] = useState('Medication');
   const [status, setStatus] = useState('Active Medication');
+  const [priority, setPriority] = useState('Normal');
   const [dosageSchedule, setDosageSchedule] = useState('');
   const [date, setDate] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const handleCloseModal = () => {
+    setIsModalOpen(false);
+    setEditingRecordId(null);
+  };
+
   // Keyboard accessibility
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isModalOpen) {
-        setIsModalOpen(false);
+        handleCloseModal();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -91,7 +113,6 @@ export default function Health() {
     const mergeAndSet = () => {
       const merged = new Map([...map1, ...map2]);
       const list = Array.from(merged.values());
-      // Sort by creation time descending
       list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
       setRecords(list);
     };
@@ -120,11 +141,82 @@ export default function Health() {
     };
   }, [activeFamilyId]);
 
-  const handleCreateRecord = async (e) => {
+  // Real-time listener for household member names
+  useEffect(() => {
+    if (!activeFamilyId) return;
+
+    const usersRef = collection(db, 'users');
+    const q1 = query(usersRef, where('familyId', '==', activeFamilyId));
+    const q2 = query(usersRef, where('FamilyID', '==', activeFamilyId));
+
+    const handleUsersSnap = (docs) => {
+      const memberNames = new Set();
+      docs.forEach((d) => {
+        const data = d.data();
+        const name = data.fullName || data.displayName || data.email?.split('@')[0];
+        if (name) memberNames.add(name);
+      });
+      setFamilyMembers(Array.from(memberNames));
+    };
+
+    let usersMap1 = new Map();
+    let usersMap2 = new Map();
+
+    const mergeUsers = () => {
+      const merged = Array.from(new Map([...usersMap1, ...usersMap2]).values());
+      handleUsersSnap(merged);
+    };
+
+    const unsubU1 = onSnapshot(q1, (snap) => {
+      snap.docs.forEach((d) => usersMap1.set(d.id, d));
+      mergeUsers();
+    }, () => {});
+
+    const unsubU2 = onSnapshot(q2, (snap) => {
+      snap.docs.forEach((d) => usersMap2.set(d.id, d));
+      mergeUsers();
+    }, () => {});
+
+    return () => {
+      unsubU1();
+      unsubU2();
+    };
+  }, [activeFamilyId]);
+
+  const handleOpenCreateModal = () => {
+    setEditingRecordId(null);
+    setTitle('');
+    setMember(userProfile?.fullName || '');
+    setCategory('Medication');
+    setStatus('Active Medication');
+    setPriority('Normal');
+    setDosageSchedule('');
+    setDate('');
+    setPhone('');
+    setNotes('');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (rec) => {
+    setEditingRecordId(rec.id);
+    setTitle(rec.title || '');
+    setMember(rec.member || '');
+    setCategory(rec.category || 'Medication');
+    setStatus(rec.status || 'Active Medication');
+    setPriority(rec.priority || 'Normal');
+    setDosageSchedule(rec.dosageSchedule || '');
+    setDate(rec.date || '');
+    setPhone(rec.phone || '');
+    setNotes(rec.notes || '');
+    setIsModalOpen(true);
+  };
+
+  // Shared Admin & Member input: saves or updates record
+  const handleSaveRecord = async (e) => {
     e.preventDefault();
 
     if (!activeFamilyId) {
-      showError('Please join or create a household before logging health records.');
+      showError('Please join or create a household before managing health records.');
       return;
     }
 
@@ -139,38 +231,44 @@ export default function Health() {
     setSubmitting(true);
     const user = auth.currentUser;
 
+    const payload = {
+      familyId: activeFamilyId,
+      FamilyID: activeFamilyId,
+      title: trimmedTitle,
+      member: trimmedMember,
+      category,
+      status,
+      priority,
+      dosageSchedule: dosageSchedule.trim() || null,
+      date: date || null,
+      phone: phone.trim() || null,
+      notes: notes.trim() || null,
+      updatedAt: serverTimestamp(),
+    };
+
     try {
-      await addDoc(collection(db, 'healthRecords'), {
-        familyId: activeFamilyId,
-        FamilyID: activeFamilyId,
-        title: trimmedTitle,
-        member: trimmedMember,
-        category,
-        status,
-        dosageSchedule: dosageSchedule.trim() || null,
-        date: date || null,
-        phone: phone.trim() || null,
-        notes: notes.trim() || null,
-        createdBy: user?.uid || '',
-        createdByName: userProfile?.fullName || user?.displayName || 'Family Member',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (editingRecordId) {
+        // Update existing record
+        await updateDoc(doc(db, 'healthRecords', editingRecordId), {
+          ...payload,
+          lastEditedBy: user?.uid || '',
+          lastEditedByName: userProfile?.fullName || user?.displayName || 'Household Member',
+        });
+        showSuccess(`Health record "${trimmedTitle}" updated successfully!`);
+      } else {
+        // Create new record
+        await addDoc(collection(db, 'healthRecords'), {
+          ...payload,
+          createdBy: user?.uid || '',
+          createdByName: userProfile?.fullName || user?.displayName || 'Household Member',
+          createdAt: serverTimestamp(),
+        });
+        showSuccess(`Health record "${trimmedTitle}" logged for ${trimmedMember}! 🎉`);
+      }
 
-      showSuccess(`Health record "${trimmedTitle}" logged for ${trimmedMember}! 🎉`);
-
-      // Reset form
-      setTitle('');
-      setMember('');
-      setCategory('Medication');
-      setStatus('Active Medication');
-      setDosageSchedule('');
-      setDate('');
-      setPhone('');
-      setNotes('');
-      setIsModalOpen(false);
+      handleCloseModal();
     } catch (err) {
-      console.error('Add health record error:', err);
+      console.error('Save health record error:', err);
       showError('Failed to save health record: ' + (err.message || 'Firestore error'));
     } finally {
       setSubmitting(false);
@@ -178,7 +276,7 @@ export default function Health() {
   };
 
   const handleDeleteRecord = async (recordId, recordTitle) => {
-    if (!window.confirm(`Are you sure you want to remove the health entry "${recordTitle}"?`)) {
+    if (!window.confirm(`Are you sure you want to delete the health entry "${recordTitle}"?`)) {
       return;
     }
 
@@ -202,7 +300,7 @@ export default function Health() {
   const getStatusChipStyle = (statusVal) => {
     switch (statusVal) {
       case 'Active Medication':
-      case 'Verified':
+      case 'Verified Routine':
         return { bg: 'rgba(16, 185, 129, 0.12)', color: '#059669', border: '1px solid rgba(16, 185, 129, 0.3)' };
       case 'Upcoming Checkup':
         return { bg: 'rgba(59, 130, 246, 0.12)', color: '#2563EB', border: '1px solid rgba(59, 130, 246, 0.3)' };
@@ -215,252 +313,223 @@ export default function Health() {
     }
   };
 
+  const getPriorityStyle = (pVal) => {
+    switch (pVal) {
+      case 'High':
+        return { bg: '#FEE2E2', color: '#B91C1C', border: '1px solid #FCA5A5' };
+      case 'Medium':
+        return { bg: '#FEF3C7', color: '#B45309', border: '1px solid #FCD34D' };
+      default:
+        return { bg: 'rgba(46, 125, 50, 0.08)', color: 'var(--color-primary, #2E7D32)', border: '1px solid rgba(46, 125, 50, 0.2)' };
+    }
+  };
+
   return (
     <div style={styles.container}>
       {/* Header */}
       <div style={styles.header}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span
-              style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                color: '#10B981',
-                backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                padding: '3px 8px',
-                borderRadius: '6px',
-              }}
-            >
-              Medical & Wellness
-            </span>
+            <span style={styles.badge}>Household Health Vault</span>
             <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-              Household Hub: <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>{activeFamilyId || 'None'}</strong>
+              Family: <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>{activeFamilyId || 'Not set'}</strong>
             </span>
           </div>
-          <h1 style={styles.title}>Family Health Vault</h1>
+          <h1 style={styles.title}>Family Health & Medical Log</h1>
           <p style={styles.subtitle}>
-            Shared medical records, prescription care plans, allergies, appointments, and emergency contacts.
+            Shared record of medications, doctor appointments, allergy alerts, and emergency contacts.
           </p>
         </div>
 
-        {/* Both Admins and Members can log records */}
-        <motion.button 
+        {/* Both Admin and Member accounts can log entries */}
+        <motion.button
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.95 }}
-          style={styles.primaryButton} 
-          onClick={() => setIsModalOpen(true)}
+          onClick={handleOpenCreateModal}
+          style={styles.primaryButton}
+          className="touch-target"
         >
-          <Plus size={18} style={{ marginRight: 6 }} /> Log Health Record
+          <Plus size={18} style={{ marginRight: '6px' }} />
+          Log Health Record
         </motion.button>
       </div>
 
-      {/* Summary Cards */}
-      <div style={styles.overviewGrid}>
-        <div style={styles.summaryCard}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ padding: '8px', borderRadius: '10px', backgroundColor: 'rgba(16, 185, 129, 0.12)', color: '#10B981' }}>
-              <Pill size={20} />
-            </div>
-            <div>
-              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', fontWeight: 600 }}>Active Medications</span>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
-                {records.filter(r => r.category === 'Medication').length}
-              </h3>
-            </div>
-          </div>
-        </div>
-
-        <div style={styles.summaryCard}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ padding: '8px', borderRadius: '10px', backgroundColor: 'rgba(59, 130, 246, 0.12)', color: '#3B82F6' }}>
-              <CalendarIcon size={20} />
-            </div>
-            <div>
-              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', fontWeight: 600 }}>Appointments</span>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
-                {records.filter(r => r.category === 'Appointment').length}
-              </h3>
-            </div>
-          </div>
-        </div>
-
-        <div style={styles.summaryCard}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ padding: '8px', borderRadius: '10px', backgroundColor: 'rgba(239, 68, 68, 0.12)', color: '#EF4444' }}>
-              <AlertTriangle size={20} />
-            </div>
-            <div>
-              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', fontWeight: 600 }}>Allergy Alerts</span>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
-                {records.filter(r => r.category === 'Allergy').length}
-              </h3>
-            </div>
-          </div>
-        </div>
-
-        <div style={styles.summaryCard}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ padding: '8px', borderRadius: '10px', backgroundColor: 'rgba(139, 92, 246, 0.12)', color: '#8B5CF6' }}>
-              <Phone size={20} />
-            </div>
-            <div>
-              <span style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', fontWeight: 600 }}>Emergency Contacts</span>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
-                {records.filter(r => r.category === 'Emergency Contact').length}
-              </h3>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Category Filter Toolbar */}
+      {/* Category Filter Pills */}
       <div style={styles.filterBar}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary, #757575)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-secondary, #757575)' }}>
           <Filter size={16} />
-          <span style={{ fontSize: 13, fontWeight: 600 }}>Filter Category:</span>
+          <span style={{ fontSize: '13px', fontWeight: 600 }}>Category:</span>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           {['All', 'Medication', 'Appointment', 'Allergy', 'Emergency Contact', 'General'].map((cat) => (
             <button
               key={cat}
               onClick={() => setFilterCategory(cat)}
+              className="touch-target"
               style={{
                 ...styles.filterChip,
-                ...(filterCategory === cat ? styles.filterChipActive : {})
+                ...(filterCategory === cat ? styles.filterChipActive : {}),
               }}
             >
-              {cat === 'All' ? 'All Records' : cat}
+              {cat}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Records Grid */}
-      <div style={styles.grid}>
+      {/* Health Records Grid */}
+      <div style={styles.recordsGrid}>
         {filteredRecords.length === 0 ? (
           <div style={styles.emptyState}>
-            <Heart size={40} color="#10B981" style={{ opacity: 0.6, marginBottom: '8px' }} />
-            <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', color: 'var(--text-primary, #212121)' }}>
+            <Heart size={36} color="var(--color-primary, #2E7D32)" style={{ opacity: 0.5, marginBottom: '8px' }} />
+            <h3 style={{ margin: '0 0 4px 0', fontSize: '15px', color: 'var(--text-primary, #212121)' }}>
               No health records found
             </h3>
-            <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary, #757575)', maxWidth: '400px' }}>
-              Keep everyone in the household safe and informed. Tap "+ Log Health Record" above to record prescriptions, doctor visits, or allergies.
+            <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary, #757575)' }}>
+              {filterCategory === 'All'
+                ? 'Click "Log Health Record" above to record prescriptions, appointments, or emergency contacts.'
+                : `No records found in category "${filterCategory}".`}
             </p>
           </div>
         ) : (
-          filteredRecords.map((item) => {
-            const catConfig = RECORD_CATEGORIES.find(c => c.value === item.category) || RECORD_CATEGORIES[4];
-            const IconComponent = catConfig.icon;
-            const chipStyle = getStatusChipStyle(item.status);
-            const isDeleting = deletingId === item.id;
-            const canDelete = isAdmin || item.createdBy === currentUser?.uid || item.createdBy === auth.currentUser?.uid;
+          filteredRecords.map((record) => {
+            const catObj = RECORD_CATEGORIES.find((c) => c.value === record.category) || RECORD_CATEGORIES[4];
+            const Icon = catObj.icon;
+            const chipStyle = getStatusChipStyle(record.status);
+            const prioStyle = getPriorityStyle(record.priority);
 
             return (
               <motion.div
-                key={item.id}
+                key={record.id}
                 whileHover={{ y: -2 }}
-                style={styles.card}
+                style={styles.healthCard}
               >
+                {/* Card Header */}
                 <div style={styles.cardHeader}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
                     <div
                       style={{
-                        width: '38px',
-                        height: '38px',
-                        borderRadius: '10px',
-                        backgroundColor: `${catConfig.color}18`,
-                        color: catConfig.color,
+                        width: '42px',
+                        height: '42px',
+                        borderRadius: '12px',
+                        backgroundColor: `${catObj.color}15`,
+                        color: catObj.color,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                         flexShrink: 0,
                       }}
                     >
-                      <IconComponent size={20} />
+                      <Icon size={20} />
                     </div>
+
                     <div>
-                      <h3 style={styles.cardTitle}>{item.title}</h3>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-                        <User size={12} />
-                        <span>Member: <strong>{item.member}</strong></span>
+                      <h3 style={styles.cardTitle}>{record.title}</h3>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                        <User size={13} color="var(--text-secondary, #757575)" />
+                        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--color-primary, #2E7D32)' }}>
+                          {record.member}
+                        </span>
+                        <span style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>
+                          • {record.category}
+                        </span>
                       </div>
                     </div>
                   </div>
 
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      padding: '3px 10px',
-                      borderRadius: '12px',
-                      backgroundColor: chipStyle.bg,
-                      color: chipStyle.color,
-                      border: chipStyle.border,
-                    }}
-                  >
-                    {item.status}
-                  </span>
-                </div>
-
-                {/* Body Details */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '12px' }}>
-                  {item.dosageSchedule && (
-                    <div style={styles.detailRow}>
-                      <span style={styles.detailLabel}>Dosage & Schedule:</span>
-                      <strong style={styles.detailValue}>{item.dosageSchedule}</strong>
-                    </div>
-                  )}
-
-                  {item.date && (
-                    <div style={styles.detailRow}>
-                      <span style={styles.detailLabel}>Date / Scheduled:</span>
-                      <strong style={styles.detailValue}>{item.date}</strong>
-                    </div>
-                  )}
-
-                  {item.phone && (
-                    <div style={styles.detailRow}>
-                      <span style={styles.detailLabel}>Phone / Contact:</span>
-                      <a href={`tel:${item.phone}`} style={{ ...styles.detailValue, color: '#3B82F6', textDecoration: 'none' }}>
-                        {item.phone}
-                      </a>
-                    </div>
-                  )}
-
-                  {item.notes && (
-                    <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: 'var(--text-secondary, #757575)', lineHeight: 1.4, backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)', padding: '8px 10px', borderRadius: '8px' }}>
-                      {item.notes}
-                    </p>
-                  )}
-                </div>
-
-                {/* Footer Meta & Delete */}
-                <div style={styles.cardFooter}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>
-                    Logged by {item.createdByName || 'Family Member'}
-                  </span>
-
-                  {canDelete && (
+                  {/* Actions: Edit & Delete */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <button
-                      type="button"
-                      onClick={() => handleDeleteRecord(item.id, item.title)}
-                      disabled={isDeleting}
+                      onClick={() => handleOpenEditModal(record)}
+                      title="Edit record"
+                      aria-label="Edit record"
+                      style={styles.iconBtn}
+                    >
+                      <Edit3 size={15} color="var(--text-secondary, #757575)" />
+                    </button>
+                    <button
+                      onClick={() => handleDeleteRecord(record.id, record.title)}
+                      disabled={deletingId === record.id}
                       title="Delete record"
-                      aria-label={`Delete ${item.title}`}
+                      aria-label="Delete record"
+                      style={styles.iconBtn}
+                    >
+                      <Trash2 size={15} color="#EF4444" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Status Chips & Priority Badges */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', margin: '12px 0' }}>
+                  {record.status && (
+                    <span
                       style={{
-                        background: 'none',
-                        border: 'none',
-                        color: '#EF4444',
-                        cursor: isDeleting ? 'wait' : 'pointer',
-                        padding: '4px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        opacity: isDeleting ? 0.4 : 0.8,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        padding: '3px 9px',
+                        borderRadius: '20px',
+                        backgroundColor: chipStyle.bg,
+                        color: chipStyle.color,
+                        border: chipStyle.border,
                       }}
                     >
-                      <Trash2 size={15} />
-                    </button>
+                      {record.status}
+                    </span>
+                  )}
+
+                  {record.priority && record.priority !== 'Normal' && (
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: '6px',
+                        backgroundColor: prioStyle.bg,
+                        color: prioStyle.color,
+                        border: prioStyle.border,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                      }}
+                    >
+                      <ShieldAlert size={12} />
+                      {record.priority} Priority
+                    </span>
+                  )}
+                </div>
+
+                {/* Specific Details */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13px' }}>
+                  {record.dosageSchedule && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-primary, #212121)' }}>
+                      <Clock size={14} color="var(--color-primary, #2E7D32)" />
+                      <span><strong>Dosage/Schedule:</strong> {record.dosageSchedule}</span>
+                    </div>
+                  )}
+
+                  {record.date && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-primary, #212121)' }}>
+                      <CalendarIcon size={14} color="#3B82F6" />
+                      <span><strong>Date/Time:</strong> {record.date}</span>
+                    </div>
+                  )}
+
+                  {record.phone && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--text-primary, #212121)' }}>
+                      <Phone size={14} color="#8B5CF6" />
+                      <span>
+                        <strong>Emergency Phone:</strong>{' '}
+                        <a href={`tel:${record.phone}`} style={{ color: 'var(--color-secondary, #42A5F5)', textDecoration: 'none' }}>
+                          {record.phone}
+                        </a>
+                      </span>
+                    </div>
+                  )}
+
+                  {record.notes && (
+                    <div style={{ marginTop: '4px', color: 'var(--text-secondary, #757575)', fontSize: '12.5px', lineHeight: 1.4 }}>
+                      {record.notes}
+                    </div>
                   )}
                 </div>
               </motion.div>
@@ -469,166 +538,170 @@ export default function Health() {
         )}
       </div>
 
-      {/* Add Health Record Modal */}
+      {/* Create / Edit Record Modal */}
       <AnimatePresence>
         {isModalOpen && (
-          <div style={styles.modalOverlay} onClick={() => setIsModalOpen(false)}>
+          <div style={styles.modalOverlay} onClick={handleCloseModal}>
             <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              transition={{ duration: 0.2 }}
               style={styles.modalContent}
               onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <div>
-                  <h2 style={styles.modalTitle}>Log Family Health Detail</h2>
-                  <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-                    Available to all household members
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary, #757575)', padding: 4 }}
-                  aria-label="Close modal"
-                >
+              <div style={styles.modalHeader}>
+                <h3 style={styles.modalTitle}>
+                  {editingRecordId ? 'Edit Health Record' : 'Log New Health Record'}
+                </h3>
+                <button onClick={handleCloseModal} style={styles.modalCloseBtn} aria-label="Close modal">
                   <X size={20} />
                 </button>
               </div>
 
-              <form onSubmit={handleCreateRecord}>
-                <div style={styles.formRow}>
-                  <div style={{ ...styles.formGroup, flex: 1 }}>
-                    <label style={styles.label}>Family Member Name *</label>
+              <form onSubmit={handleSaveRecord} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div>
+                  <label style={styles.formLabel}>Title / Medication Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Amoxicillin 500mg, Pediatric Checkup, Peanut Allergy"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    style={styles.formInput}
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={styles.formLabel}>Family Member *</label>
                     <input
                       type="text"
-                      placeholder="e.g., Sarah, Alex, Mom"
+                      list="family-members-list"
+                      required
+                      placeholder="e.g. Sarah, Alex, Mom"
                       value={member}
                       onChange={(e) => setMember(e.target.value)}
-                      style={styles.input}
-                      required
-                      autoFocus
+                      style={styles.formInput}
                     />
+                    <datalist id="family-members-list">
+                      {familyMembers.map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
                   </div>
 
-                  <div style={{ ...styles.formGroup, flex: 1 }}>
-                    <label style={styles.label}>Category</label>
+                  <div>
+                    <label style={styles.formLabel}>Category</label>
                     <select
                       value={category}
-                      onChange={(e) => {
-                        const newCat = e.target.value;
-                        setCategory(newCat);
-                        if (newCat === 'Medication') setStatus('Active Medication');
-                        else if (newCat === 'Appointment') setStatus('Upcoming Checkup');
-                        else if (newCat === 'Allergy') setStatus('Allergy Alert');
-                        else if (newCat === 'Emergency Contact') setStatus('Emergency Contact');
-                        else setStatus('Routine Care');
-                      }}
-                      style={styles.select}
+                      onChange={(e) => setCategory(e.target.value)}
+                      style={styles.formSelect}
                     >
-                      {RECORD_CATEGORIES.map((c) => (
-                        <option key={c.value} value={c.value}>{c.label}</option>
+                      {RECORD_CATEGORIES.map((cat) => (
+                        <option key={cat.value} value={cat.value}>
+                          {cat.label}
+                        </option>
                       ))}
                     </select>
                   </div>
                 </div>
 
-                <div style={styles.formGroup}>
-                  <label style={styles.label}>Record Title / Description *</label>
-                  <input
-                    type="text"
-                    placeholder="e.g., Amoxicillin 250mg, Pediatric Annual Exam, Peanut Allergy"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    style={styles.input}
-                    required
-                  />
-                </div>
-
-                <div style={styles.formRow}>
-                  <div style={{ ...styles.formGroup, flex: 1 }}>
-                    <label style={styles.label}>Status Tag</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={styles.formLabel}>Status Badge</label>
                     <select
                       value={status}
                       onChange={(e) => setStatus(e.target.value)}
-                      style={styles.select}
+                      style={styles.formSelect}
                     >
-                      <option value="Active Medication">Active Medication (Green)</option>
-                      <option value="Upcoming Checkup">Upcoming Checkup (Blue)</option>
-                      <option value="Allergy Alert">Allergy Alert (Red)</option>
-                      <option value="Refill Due Soon">Refill Due Soon (Orange)</option>
-                      <option value="Verified">Verified / Up to Date</option>
-                      <option value="Routine Care">Routine Care</option>
+                      {STATUS_OPTIONS.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
-                  {category === 'Medication' && (
-                    <div style={{ ...styles.formGroup, flex: 1 }}>
-                      <label style={styles.label}>Dosage Schedule</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 1 tablet twice daily"
-                        value={dosageSchedule}
-                        onChange={(e) => setDosageSchedule(e.target.value)}
-                        style={styles.input}
-                      />
-                    </div>
-                  )}
-
-                  {category === 'Appointment' && (
-                    <div style={{ ...styles.formGroup, flex: 1 }}>
-                      <label style={styles.label}>Appointment Date</label>
-                      <input
-                        type="date"
-                        value={date}
-                        onChange={(e) => setDate(e.target.value)}
-                        style={styles.input}
-                      />
-                    </div>
-                  )}
-
-                  {category === 'Emergency Contact' && (
-                    <div style={{ ...styles.formGroup, flex: 1 }}>
-                      <label style={styles.label}>Phone Number</label>
-                      <input
-                        type="tel"
-                        placeholder="e.g. +1 (555) 019-2834"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        style={styles.input}
-                      />
-                    </div>
-                  )}
+                  <div>
+                    <label style={styles.formLabel}>Priority Level</label>
+                    <select
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value)}
+                      style={styles.formSelect}
+                    >
+                      {PRIORITY_OPTIONS.map((pr) => (
+                        <option key={pr} value={pr}>
+                          {pr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div style={styles.formGroup}>
-                  <label style={styles.label}>Additional Notes & Details (Optional)</label>
-                  <textarea
-                    rows={3}
-                    placeholder="e.g., Dr. Peterson office, clinic room 204, take with food, triggers hives..."
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    style={{ ...styles.input, resize: 'vertical' }}
+                <div>
+                  <label style={styles.formLabel}>Dosage & Schedule (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 1 tablet twice daily with meals"
+                    value={dosageSchedule}
+                    onChange={(e) => setDosageSchedule(e.target.value)}
+                    style={styles.formInput}
                   />
                 </div>
 
-                <div style={styles.modalActions}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={styles.formLabel}>Date / Appointment Time</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Tomorrow at 14:30 or 2026-11-04"
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                      style={styles.formInput}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={styles.formLabel}>Emergency / Doctor Phone</label>
+                    <input
+                      type="tel"
+                      placeholder="e.g. +27 82 123 4567"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      style={styles.formInput}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={styles.formLabel}>Notes & Instructions (Optional)</label>
+                  <textarea
+                    rows={3}
+                    placeholder="Additional clinical notes, warnings, or pharmacy address..."
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    style={{ ...styles.formInput, height: 'auto', padding: '10px 12px' }}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
                   <button
                     type="button"
-                    onClick={() => setIsModalOpen(false)}
+                    onClick={handleCloseModal}
                     style={styles.secondaryButton}
+                    className="touch-target"
                   >
                     Cancel
                   </button>
-                  <motion.button
-                    whileTap={{ scale: 0.95 }}
+                  <button
                     type="submit"
                     disabled={submitting}
                     style={styles.primaryButton}
+                    className="touch-target"
                   >
-                    {submitting ? 'Saving...' : 'Save Health Record'}
-                  </motion.button>
+                    {submitting ? 'Saving...' : editingRecordId ? 'Update Record' : 'Save Health Record'}
+                  </button>
                 </div>
               </form>
             </motion.div>
@@ -641,105 +714,105 @@ export default function Health() {
 
 const styles = {
   container: {
-    padding: '24px 16px',
+    width: '100%',
     maxWidth: '1200px',
     margin: '0 auto',
-    width: '100%',
     boxSizing: 'border-box',
-    backgroundColor: 'transparent',
-    minHeight: '100%',
-    fontFamily: 'Inter, system-ui, sans-serif'
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '20px',
   },
   header: {
     display: 'flex',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: '24px',
+    alignItems: 'flex-start',
     flexWrap: 'wrap',
-    gap: '12px'
+    gap: '16px',
   },
   title: {
     fontSize: '24px',
-    fontWeight: '800',
+    fontWeight: 800,
     color: 'var(--text-primary, #212121)',
-    margin: 0
+    margin: '0 0 4px 0',
   },
   subtitle: {
     fontSize: '13px',
     color: 'var(--text-secondary, #757575)',
-    marginTop: '4px',
-    margin: 0
+    margin: 0,
+  },
+  badge: {
+    fontSize: '11px',
+    fontWeight: 700,
+    textTransform: 'uppercase',
+    color: 'var(--color-primary, #2E7D32)',
+    backgroundColor: 'rgba(46, 125, 50, 0.12)',
+    padding: '3px 8px',
+    borderRadius: '6px',
   },
   primaryButton: {
-    backgroundColor: '#10B981',
-    color: '#FFFFFF',
-    border: 'none',
-    borderRadius: '10px',
-    padding: '10px 16px',
-    fontWeight: '700',
-    cursor: 'pointer',
     display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'var(--color-primary, #2E7D32)',
+    color: '#FFFFFF',
+    border: 'none',
+    borderRadius: '12px',
+    padding: '10px 18px',
+    fontWeight: 700,
     fontSize: '13px',
-    boxShadow: '0 2px 8px rgba(16, 185, 129, 0.25)',
+    cursor: 'pointer',
+    boxShadow: '0 4px 12px rgba(46, 125, 50, 0.25)',
   },
   secondaryButton: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     color: 'var(--text-primary, #212121)',
-    border: '1px solid var(--border-color, #E0E0E0)',
-    borderRadius: '10px',
-    padding: '10px 16px',
-    fontWeight: '600',
-    cursor: 'pointer',
-    fontSize: '13px'
-  },
-  overviewGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-    gap: '14px',
-    marginBottom: '24px',
-  },
-  summaryCard: {
-    backgroundColor: 'var(--bg-surface, #FFFFFF)',
     border: '1px solid var(--border-color, #E2E8F0)',
-    borderRadius: '14px',
-    padding: '14px 16px',
-    boxShadow: '0 2px 6px rgba(0,0,0,0.02)',
+    borderRadius: '12px',
+    padding: '10px 16px',
+    fontWeight: 600,
+    fontSize: '13px',
+    cursor: 'pointer',
   },
   filterBar: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: '16px',
+    gap: '12px',
     flexWrap: 'wrap',
-    gap: '12px'
-  },
-  filterChip: {
+    padding: '12px 16px',
+    borderRadius: '14px',
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
     border: '1px solid var(--border-color, #E2E8F0)',
+  },
+  filterChip: {
+    border: '1px solid var(--border-color, #E2E8F0)',
+    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     color: 'var(--text-secondary, #757575)',
     borderRadius: '20px',
     padding: '6px 14px',
-    fontSize: '12px',
+    fontSize: '12.5px',
+    fontWeight: 600,
     cursor: 'pointer',
-    fontWeight: '600'
+    transition: 'all 0.15s ease',
   },
   filterChipActive: {
-    backgroundColor: '#10B981',
+    backgroundColor: 'var(--color-primary, #2E7D32)',
     color: '#FFFFFF',
-    borderColor: '#10B981'
+    borderColor: 'var(--color-primary, #2E7D32)',
   },
-  grid: {
+  recordsGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
     gap: '16px',
   },
-  card: {
+  healthCard: {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
-    borderRadius: '16px',
     border: '1px solid var(--border-color, #E2E8F0)',
-    padding: '18px',
-    boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
+    borderRadius: '16px',
+    padding: '16px 18px',
+    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
     display: 'flex',
     flexDirection: 'column',
     justifyContent: 'space-between',
@@ -751,117 +824,102 @@ const styles = {
     gap: '10px',
   },
   cardTitle: {
+    margin: 0,
     fontSize: '15px',
-    fontWeight: '700',
+    fontWeight: 700,
     color: 'var(--text-primary, #212121)',
-    margin: '0 0 2px 0',
   },
-  detailRow: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    fontSize: '12px',
-    gap: '8px',
-  },
-  detailLabel: {
-    color: 'var(--text-secondary, #757575)',
-  },
-  detailValue: {
-    color: 'var(--text-primary, #212121)',
-    fontWeight: 600,
-    textAlign: 'right',
-  },
-  cardFooter: {
+  iconBtn: {
+    width: '32px',
+    height: '32px',
+    borderRadius: '8px',
+    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+    border: '1px solid var(--border-color, #E2E8F0)',
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: '14px',
-    paddingTop: '10px',
-    borderTop: '1px solid var(--border-color, #F1F5F9)',
+    justifyContent: 'center',
+    cursor: 'pointer',
   },
   emptyState: {
     gridColumn: '1 / -1',
-    backgroundColor: 'var(--bg-surface, #FFFFFF)',
-    padding: '48px 20px',
+    padding: '48px 24px',
     textAlign: 'center',
+    backgroundColor: 'var(--bg-surface, #FFFFFF)',
+    border: '1px dashed var(--border-color, #E2E8F0)',
     borderRadius: '16px',
-    border: '1px dashed var(--border-color, #CBD5E1)',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   modalOverlay: {
     position: 'fixed',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    inset: 0,
     backgroundColor: 'rgba(0,0,0,0.5)',
+    backdropFilter: 'blur(4px)',
+    WebkitBackdropFilter: 'blur(4px)',
     display: 'flex',
-    justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 10000,
-    backdropFilter: 'blur(3px)',
-    padding: '16px'
+    justifyContent: 'center',
+    zIndex: 2000,
+    padding: '16px',
+    boxSizing: 'border-box',
   },
   modalContent: {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
-    borderRadius: '16px',
-    width: '100%',
-    maxWidth: '520px',
-    padding: '24px',
-    boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
     border: '1px solid var(--border-color, #E2E8F0)',
-    boxSizing: 'border-box'
+    borderRadius: '18px',
+    padding: '24px',
+    maxWidth: '540px',
+    width: '100%',
+    maxHeight: '90vh',
+    overflowY: 'auto',
+    boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
+  },
+  modalHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: '18px',
   },
   modalTitle: {
+    margin: 0,
     fontSize: '18px',
-    fontWeight: '800',
+    fontWeight: 800,
     color: 'var(--text-primary, #212121)',
-    margin: 0
   },
-  formGroup: {
-    marginBottom: '14px',
+  modalCloseBtn: {
+    background: 'none',
+    border: 'none',
+    color: 'var(--text-secondary, #757575)',
+    cursor: 'pointer',
+    padding: '4px',
     display: 'flex',
-    flexDirection: 'column',
-    gap: '6px'
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  formRow: {
-    display: 'flex',
-    gap: '12px'
-  },
-  label: {
+  formLabel: {
+    display: 'block',
     fontSize: '12px',
-    fontWeight: '700',
-    color: 'var(--text-primary, #212121)'
+    fontWeight: 700,
+    color: 'var(--text-secondary, #757575)',
+    marginBottom: '6px',
   },
-  input: {
-    padding: '10px 12px',
-    borderRadius: '8px',
-    border: '1px solid var(--border-color, #E2E8F0)',
-    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
-    color: 'var(--text-primary, #212121)',
-    fontSize: '13px',
-    outline: 'none',
-    boxSizing: 'border-box',
-    width: '100%'
-  },
-  select: {
-    padding: '10px 12px',
-    borderRadius: '8px',
-    border: '1px solid var(--border-color, #E2E8F0)',
-    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
-    color: 'var(--text-primary, #212121)',
-    fontSize: '13px',
-    outline: 'none',
-    boxSizing: 'border-box',
+  formInput: {
     width: '100%',
+    padding: '10px 14px',
+    borderRadius: '10px',
+    border: '1px solid var(--border-color, #E2E8F0)',
+    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+    color: 'var(--text-primary, #212121)',
+    fontSize: '13.5px',
+    boxSizing: 'border-box',
+  },
+  formSelect: {
+    width: '100%',
+    padding: '10px 14px',
+    borderRadius: '10px',
+    border: '1px solid var(--border-color, #E2E8F0)',
+    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+    color: 'var(--text-primary, #212121)',
+    fontSize: '13.5px',
+    boxSizing: 'border-box',
     cursor: 'pointer',
   },
-  modalActions: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    gap: '10px',
-    marginTop: '20px'
-  }
 };

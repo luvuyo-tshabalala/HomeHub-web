@@ -49,7 +49,16 @@ if (missingKeys.length > 0) {
 
 // Initialize Firebase singleton
 export const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-export const auth = getAuth(app);
+
+// Safe Auth Initialization
+let authInstance;
+try {
+  authInstance = getAuth(app);
+} catch (authErr) {
+  console.error('[Firebase Auth Error]:', authErr);
+  authInstance = getAuth();
+}
+export const auth = authInstance;
 
 // Configure persistent offline cache support for Cloud Firestore using persistentMultipleTabManager
 let firestoreInstance;
@@ -63,8 +72,16 @@ try {
   console.warn('[Firestore Initialization Note]: Reusing existing Firestore instance or fallback:', cacheErr?.message || cacheErr);
   firestoreInstance = getFirestore(app);
 }
-
 export const db = firestoreInstance;
-export const storage = getStorage(app);
+
+// Safe Storage Initialization
+let storageInstance;
+try {
+  storageInstance = getStorage(app);
+} catch (storageErr) {
+  console.error('[Firebase Storage Error]:', storageErr);
+  storageInstance = getStorage();
+}
+export const storage = storageInstance;
 
 export default app;

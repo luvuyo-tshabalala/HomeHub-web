@@ -5,7 +5,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import MainLayout from './components/MainLayout';
 import PrivateRoute from './components/PrivateRoute';
-import OfflineBanner from './components/OfflineBanner';
+import NetworkBanner from './components/NetworkBanner';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import JoinFamily from './pages/JoinFamily';
@@ -23,7 +23,7 @@ export default function App() {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
-          <OfflineBanner />
+          <NetworkBanner />
           <BrowserRouter>
             <Routes>
               {/* Public Onboarding & Authentication Routes */}

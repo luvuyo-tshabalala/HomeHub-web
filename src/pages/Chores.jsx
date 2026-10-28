@@ -8,11 +8,13 @@ import {
   Plus, 
   User, 
   Star, 
-  AlertCircle, 
   Filter, 
   X, 
   Trash2, 
-  CheckCheck 
+  CheckCheck,
+  Gift,
+  Coins,
+  CalendarCheck
 } from 'lucide-react';
 import { 
   collection, 
@@ -32,7 +34,7 @@ import { useToast } from '../context/ToastContext';
 import { triggerChoreCelebration } from '../utils/celebration';
 
 export default function Chores() {
-  const { currentUser, userProfile } = useAuth();
+  const { currentUser, userProfile, refreshProfile } = useAuth();
   const { showSuccess, showError, showWarning } = useToast();
 
   const activeFamilyId = userProfile?.familyId || userProfile?.FamilyID;
@@ -41,7 +43,9 @@ export default function Chores() {
   const [chores, setChores] = useState([]);
   const [filterStatus, setFilterStatus] = useState('All');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isRedeemModalOpen, setIsRedeemModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
+  const [recentRedemptions, setRecentRedemptions] = useState([]);
 
   // New Chore Form State (Admin Only)
   const [title, setTitle] = useState('');
@@ -49,16 +53,25 @@ export default function Chores() {
   const [points, setPoints] = useState(10);
   const [dueDate, setDueDate] = useState('');
 
+  // Redemption Form State
+  const [redemptionType, setRedemptionType] = useState('cash_allowance'); // 'cash_allowance' | 'chore_pass'
+  const [pointsToRedeem, setPointsToRedeem] = useState(100);
+  const [redeeming, setRedeeming] = useState(false);
+
+  // Available points
+  const userRewardPoints = Number(userProfile?.rewardPoints ?? userProfile?.points ?? 0);
+
   // Keyboard accessibility: Escape key closes modal
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && isModalOpen) {
-        setIsModalOpen(false);
+      if (e.key === 'Escape') {
+        if (isModalOpen) setIsModalOpen(false);
+        if (isRedeemModalOpen) setIsRedeemModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isModalOpen]);
+  }, [isModalOpen, isRedeemModalOpen]);
 
   // Real-time Firestore sync with multi-tenant FamilyID/familyId isolation
   useEffect(() => {
@@ -85,7 +98,6 @@ export default function Chores() {
     const mergeAndSet = () => {
       const merged = new Map([...map1, ...map2]);
       const list = Array.from(merged.values());
-      // Sort by creation time or status
       list.sort((a, b) => {
         if (a.status === 'Completed' && b.status !== 'Completed') return 1;
         if (a.status !== 'Completed' && b.status === 'Completed') return -1;
@@ -122,6 +134,31 @@ export default function Chores() {
     };
   }, [activeFamilyId]);
 
+  // Real-time listener for current user's recent reward redemptions
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!user || !activeFamilyId) return;
+
+    const redemptionsRef = collection(db, 'pointRedemptions');
+    const q = query(
+      redemptionsRef,
+      where('userId', '==', user.uid),
+      where('familyId', '==', activeFamilyId)
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+        setRecentRedemptions(list);
+      },
+      (err) => console.warn('Redemptions listener error:', err)
+    );
+
+    return () => unsubscribe();
+  }, [activeFamilyId]);
+
   // Handle status transitions: Pending -> In Progress -> Completed -> Pending
   const handleStatusToggle = async (chore) => {
     const statusFlow = {
@@ -138,7 +175,6 @@ export default function Chores() {
       if (nextStatus === 'Completed') {
         const pointsToAdd = Number(chore.points) || 10;
 
-        // 1. Mark Chore completed
         await updateDoc(choreRef, {
           status: 'Completed',
           completedBy: user?.uid || '',
@@ -147,7 +183,6 @@ export default function Chores() {
           updatedAt: serverTimestamp(),
         });
 
-        // 2. Automatically credit Member user document with atomic increment
         if (user) {
           const userDocRef = doc(db, 'users', user.uid);
           await updateDoc(userDocRef, {
@@ -174,7 +209,7 @@ export default function Chores() {
     }
   };
 
-  // Direct status select for full control
+  // Direct status select
   const handleSelectStatus = async (chore, newStatus) => {
     if (chore.status === newStatus) return;
     const choreRef = doc(db, 'chores', chore.id);
@@ -246,7 +281,6 @@ export default function Chores() {
 
       showSuccess(`Chore "${title.trim()}" assigned to ${assignedTo.trim()}!`);
 
-      // Reset form
       setTitle('');
       setAssignedTo('');
       setPoints(10);
@@ -281,6 +315,78 @@ export default function Chores() {
     }
   };
 
+  // Gamified Reward Points Redemption Handler (Requirement 8)
+  const handleRedeemPoints = async (e) => {
+    e.preventDefault();
+
+    const user = auth.currentUser;
+    if (!user || !activeFamilyId) {
+      showError('Active session not found.');
+      return;
+    }
+
+    let requiredPoints = 0;
+    let redemptionTitle = '';
+    let cashValue = 0;
+
+    if (redemptionType === 'cash_allowance') {
+      requiredPoints = Number(pointsToRedeem);
+      if (requiredPoints <= 0 || requiredPoints % 50 !== 0) {
+        showWarning('Please enter a multiple of 50 PTS (e.g. 50, 100, 200).');
+        return;
+      }
+      cashValue = (requiredPoints / 100) * 50; // 100 PTS = R 50
+      redemptionTitle = `Cash Allowance (R ${cashValue.toFixed(2)})`;
+    } else {
+      requiredPoints = 150; // 1-Day Chore Pass
+      redemptionTitle = 'Chore Pass / "Day Off"';
+    }
+
+    // Atomic balance validation: cannot redeem more points than available
+    if (requiredPoints > userRewardPoints) {
+      showError(`Insufficient points! You need ${requiredPoints} PTS, but have ${userRewardPoints} PTS.`);
+      return;
+    }
+
+    setRedeeming(true);
+    try {
+      // 1. Atomic balance deduction from Firestore users doc
+      const userRef = doc(db, 'users', user.uid);
+      await updateDoc(userRef, {
+        rewardPoints: increment(-requiredPoints),
+        points: increment(-requiredPoints),
+        updatedAt: serverTimestamp(),
+      });
+
+      // 2. Audit record in pointRedemptions collection
+      await addDoc(collection(db, 'pointRedemptions'), {
+        userId: user.uid,
+        userName: userProfile?.fullName || user.displayName || 'Household Member',
+        familyId: activeFamilyId,
+        type: redemptionType,
+        title: redemptionTitle,
+        pointsDeducted: requiredPoints,
+        cashValue: cashValue || null,
+        status: 'approved',
+        timestamp: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      });
+
+      triggerChoreCelebration();
+      showSuccess(`Redeemed ${requiredPoints} PTS for ${redemptionTitle}! 🎉`);
+      setIsRedeemModalOpen(false);
+
+      if (refreshProfile) {
+        await refreshProfile();
+      }
+    } catch (err) {
+      console.error('Point redemption error:', err);
+      showError('Failed to redeem points: ' + (err.message || 'Firestore error'));
+    } finally {
+      setRedeeming(false);
+    }
+  };
+
   // Filter chores
   const filteredChores = chores.filter((chore) => {
     if (filterStatus === 'All') return true;
@@ -302,19 +408,7 @@ export default function Chores() {
       <div style={styles.header}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            <span
-              style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                color: 'var(--color-primary, #2E7D32)',
-                backgroundColor: 'rgba(46, 125, 50, 0.12)',
-                padding: '3px 8px',
-                borderRadius: '6px',
-              }}
-            >
-              Household Tasks
-            </span>
+            <span style={styles.badge}>Household Tasks</span>
             <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
               Family Code: <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>{activeFamilyId || 'None'}</strong>
             </span>
@@ -325,17 +419,31 @@ export default function Chores() {
           </p>
         </div>
 
-        {/* Create Chore Button strictly for Admins */}
-        {isAdmin && (
-          <motion.button 
+        {/* Action Buttons: Assign (Admin) & Redeem Points (Members) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <motion.button
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.95 }}
-            style={styles.primaryButton} 
-            onClick={() => setIsModalOpen(true)}
+            onClick={() => setIsRedeemModalOpen(true)}
+            style={styles.redeemButton}
+            className="touch-target"
           >
-            <Plus size={18} style={{ marginRight: 6 }} /> Assign New Chore
+            <Gift size={18} style={{ marginRight: '6px' }} />
+            Redeem Points ({userRewardPoints} PTS)
           </motion.button>
-        )}
+
+          {isAdmin && (
+            <motion.button 
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.95 }}
+              style={styles.primaryButton} 
+              onClick={() => setIsModalOpen(true)}
+              className="touch-target"
+            >
+              <Plus size={18} style={{ marginRight: 6 }} /> Assign New Chore
+            </motion.button>
+          )}
+        </div>
       </div>
 
       {/* Reward Points Overview Card */}
@@ -349,20 +457,22 @@ export default function Chores() {
             <p style={styles.rewardSubtitle}>
               {userProfile?.fullName || 'You'} currently have{' '}
               <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>
-                {userProfile?.rewardPoints ?? userProfile?.points ?? 0} PTS
+                {userRewardPoints} PTS
               </strong>{' '}
-              earned balance.
+              earned balance ready for conversion.
             </p>
           </div>
         </div>
+
         <div style={styles.rewardStatsGrid}>
           <div style={styles.statBox}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <Star size={18} color="var(--color-accent, #FB8C00)" />
-              <span style={styles.statLabel}>Total Completed Household Points</span>
+              <span style={styles.statLabel}>Completed Household Points</span>
             </div>
             <span style={styles.statValueText}>{totalEarnedPoints} PTS</span>
           </div>
+
           <div style={styles.statBox}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <Clock size={18} color="var(--color-secondary, #42A5F5)" />
@@ -373,6 +483,32 @@ export default function Chores() {
             </span>
           </div>
         </div>
+
+        {/* Recent Redemptions Preview */}
+        {recentRedemptions.length > 0 && (
+          <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-color, #E2E8F0)' }}>
+            <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary, #757575)' }}>
+              Recent Redemptions:
+            </span>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+              {recentRedemptions.slice(0, 3).map((r) => (
+                <span
+                  key={r.id}
+                  style={{
+                    fontSize: '11px',
+                    padding: '3px 8px',
+                    borderRadius: '6px',
+                    backgroundColor: 'rgba(251, 140, 0, 0.1)',
+                    color: 'var(--color-accent, #FB8C00)',
+                    fontWeight: 600,
+                  }}
+                >
+                  {r.title} (-{r.pointsDeducted} PTS)
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Filter Toolbar */}
@@ -386,6 +522,7 @@ export default function Chores() {
             <button
               key={status}
               onClick={() => setFilterStatus(status)}
+              className="touch-target"
               style={{
                 ...styles.filterChip,
                 ...(filterStatus === status ? styles.filterChipActive : {})
@@ -417,7 +554,6 @@ export default function Chores() {
           filteredChores.map((chore) => {
             const isCompleted = chore.status === 'Completed';
             const isInProgress = chore.status === 'In Progress';
-            const isDeleting = deletingId === chore.id;
 
             return (
               <motion.div 
@@ -427,13 +563,14 @@ export default function Chores() {
                 transition={{ duration: 0.15 }}
               >
                 <div style={styles.choreLeft}>
-                  {/* Status Toggle Icon (Available to both Members and Admins) */}
+                  {/* Status Toggle Icon */}
                   <motion.button 
                     whileTap={{ scale: 0.88 }}
                     onClick={() => handleStatusToggle(chore)}
                     style={styles.iconToggleButton}
                     title="Click to cycle status: Pending -> In Progress -> Completed"
                     aria-label={`Update status for ${chore.title}`}
+                    className="touch-target"
                   >
                     {isCompleted ? (
                       <CheckCircle2 size={24} color="var(--color-primary, #2E7D32)" />
@@ -452,20 +589,15 @@ export default function Chores() {
                     }}>
                       {chore.title}
                     </h3>
-                    <div style={styles.choreMeta}>
+                    <div style={styles.choreMetaRow}>
                       <span style={styles.metaItem}>
                         <User size={13} style={{ marginRight: 4 }} />
-                        Assigned to: <strong style={{ marginLeft: 3 }}>{chore.assignedTo || 'Unassigned'}</strong>
+                        {chore.assignedTo || 'Unassigned'}
                       </span>
                       {chore.dueDate && (
                         <span style={styles.metaItem}>
-                          <AlertCircle size={13} style={{ marginRight: 4, color: 'var(--color-accent, #FB8C00)' }} />
+                          <Clock size={13} style={{ marginRight: 4 }} />
                           Due: {chore.dueDate}
-                        </span>
-                      )}
-                      {isCompleted && chore.completedByName && (
-                        <span style={{ ...styles.metaItem, color: 'var(--color-primary, #2E7D32)' }}>
-                          ✓ Done by {chore.completedByName}
                         </span>
                       )}
                     </div>
@@ -473,65 +605,39 @@ export default function Chores() {
                 </div>
 
                 <div style={styles.choreRight}>
-                  {/* Interactive Status Selector Dropdown for quick state switching */}
+                  {/* Status Selection Dropdown */}
                   <select
                     value={chore.status || 'Pending'}
                     onChange={(e) => handleSelectStatus(chore, e.target.value)}
                     style={{
-                      padding: '4px 8px',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      border: '1px solid var(--border-color, #E2E8F0)',
-                      backgroundColor: isCompleted 
-                        ? 'rgba(46, 125, 50, 0.1)' 
-                        : isInProgress 
-                        ? 'rgba(251, 140, 0, 0.1)' 
-                        : 'var(--bg-surface-subtle, #FAFAFA)',
-                      color: isCompleted 
-                        ? 'var(--color-primary, #2E7D32)' 
-                        : isInProgress 
-                        ? 'var(--color-accent, #FB8C00)' 
-                        : 'var(--text-secondary, #757575)',
-                      cursor: 'pointer',
-                      outline: 'none',
+                      ...styles.statusSelect,
+                      backgroundColor: isCompleted ? 'rgba(46, 125, 50, 0.12)' : isInProgress ? 'rgba(251, 140, 0, 0.12)' : 'var(--bg-surface-subtle, #FAFAFA)',
+                      color: isCompleted ? 'var(--color-primary, #2E7D32)' : isInProgress ? 'var(--color-accent, #FB8C00)' : 'var(--text-secondary, #757575)',
+                      borderColor: isCompleted ? 'rgba(46, 125, 50, 0.3)' : isInProgress ? 'rgba(251, 140, 0, 0.3)' : 'var(--border-color, #E2E8F0)',
                     }}
+                    aria-label="Change status"
                   >
                     <option value="Pending">Pending</option>
                     <option value="In Progress">In Progress</option>
                     <option value="Completed">Completed</option>
                   </select>
 
-                  {/* Points Badge */}
-                  <div style={styles.pointsBadge}>
-                    <Star size={13} fill="currentColor" />
-                    <span>+{chore.points} PTS</span>
-                  </div>
+                  <span style={styles.pointsBadge}>
+                    <Star size={12} style={{ marginRight: 4 }} />
+                    +{chore.points || 10} PTS
+                  </span>
 
-                  {/* Admin Only: Delete Chore Button */}
                   {isAdmin && (
-                    <motion.button
-                      whileTap={{ scale: 0.9 }}
-                      whileHover={{ scale: 1.1 }}
+                    <button
                       onClick={() => handleDeleteChore(chore.id, chore.title)}
-                      disabled={isDeleting}
-                      title="Delete chore (Admin only)"
-                      aria-label={`Delete ${chore.title}`}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: '#EF4444',
-                        cursor: isDeleting ? 'wait' : 'pointer',
-                        padding: '6px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderRadius: '6px',
-                        opacity: isDeleting ? 0.4 : 0.85,
-                      }}
+                      disabled={deletingId === chore.id}
+                      style={styles.deleteButton}
+                      title="Delete chore"
+                      aria-label="Delete chore"
+                      className="touch-target"
                     >
-                      <Trash2 size={16} />
-                    </motion.button>
+                      <Trash2 size={16} color="#EF4444" />
+                    </button>
                   )}
                 </div>
               </motion.div>
@@ -540,99 +646,248 @@ export default function Chores() {
         )}
       </div>
 
-      {/* Assign New Chore Modal (Admin Only) */}
+      {/* Gamified Reward Points Redemption Modal (Requirement 8) */}
       <AnimatePresence>
-        {isModalOpen && isAdmin && (
-          <div style={styles.modalOverlay} onClick={() => setIsModalOpen(false)}>
-            <motion.div 
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              style={styles.modalContent} 
+        {isRedeemModalOpen && (
+          <div style={styles.modalOverlay} onClick={() => setIsRedeemModalOpen(false)}>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              transition={{ duration: 0.2 }}
+              style={styles.modalContent}
               onClick={(e) => e.stopPropagation()}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <div>
-                  <h2 style={styles.modalTitle}>Assign New Chore Task</h2>
-                  <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-                    Household Administrator Privilege
-                  </span>
+              <div style={styles.modalHeader}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Gift size={22} color="var(--color-primary, #2E7D32)" />
+                  <h3 style={styles.modalTitle}>Redeem Reward Points</h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary, #757575)', padding: 4 }}
-                  aria-label="Close modal"
-                >
+                <button onClick={() => setIsRedeemModalOpen(false)} style={styles.modalCloseBtn} aria-label="Close modal">
                   <X size={20} />
                 </button>
               </div>
 
-              <form onSubmit={handleCreateChore}>
-                <div style={styles.formGroup}>
-                  <label style={styles.label}>Chore Title</label>
+              {/* Balance Box */}
+              <div
+                style={{
+                  padding: '14px 16px',
+                  borderRadius: '12px',
+                  backgroundColor: 'rgba(46, 125, 50, 0.08)',
+                  border: '1px solid rgba(46, 125, 50, 0.2)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '16px',
+                }}
+              >
+                <div>
+                  <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary, #757575)' }}>
+                    Your Available Balance
+                  </span>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: 'var(--color-primary, #2E7D32)' }}>
+                    {userRewardPoints} PTS
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right', fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
+                  Conversion: <strong>100 PTS = R 50</strong>
+                </div>
+              </div>
+
+              <form onSubmit={handleRedeemPoints} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div>
+                  <label style={styles.formLabel}>Select Redemption Reward *</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    {/* Option 1: Cash/Allowance */}
+                    <div
+                      onClick={() => setRedemptionType('cash_allowance')}
+                      style={{
+                        padding: '14px',
+                        borderRadius: '12px',
+                        cursor: 'pointer',
+                        border: redemptionType === 'cash_allowance'
+                          ? '2px solid var(--color-primary, #2E7D32)'
+                          : '1px solid var(--border-color, #E2E8F0)',
+                        backgroundColor: redemptionType === 'cash_allowance'
+                          ? 'rgba(46, 125, 50, 0.08)'
+                          : 'var(--bg-surface-subtle, #FAFAFA)',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <Coins size={22} color="var(--color-primary, #2E7D32)" style={{ marginBottom: '6px' }} />
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                        Cash / Pocket Money
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', marginTop: '2px' }}>
+                        100 PTS = R 50 cash value
+                      </div>
+                    </div>
+
+                    {/* Option 2: Chore Pass / "Day Off" */}
+                    <div
+                      onClick={() => setRedemptionType('chore_pass')}
+                      style={{
+                        padding: '14px',
+                        borderRadius: '12px',
+                        cursor: 'pointer',
+                        border: redemptionType === 'chore_pass'
+                          ? '2px solid var(--color-accent, #FB8C00)'
+                          : '1px solid var(--border-color, #E2E8F0)',
+                        backgroundColor: redemptionType === 'chore_pass'
+                          ? 'rgba(251, 140, 0, 0.08)'
+                          : 'var(--bg-surface-subtle, #FAFAFA)',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      <CalendarCheck size={22} color="var(--color-accent, #FB8C00)" style={{ marginBottom: '6px' }} />
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                        Chore Pass ("Day Off")
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', marginTop: '2px' }}>
+                        150 PTS = 1-Day Full Pass
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {redemptionType === 'cash_allowance' ? (
+                  <div>
+                    <label style={styles.formLabel}>Points to Convert</label>
+                    <select
+                      value={pointsToRedeem}
+                      onChange={(e) => setPointsToRedeem(Number(e.target.value))}
+                      style={styles.formSelect}
+                    >
+                      <option value={50}>50 PTS → R 25.00</option>
+                      <option value={100}>100 PTS → R 50.00</option>
+                      <option value={200}>200 PTS → R 100.00</option>
+                      <option value={300}>300 PTS → R 150.00</option>
+                      <option value={500}>500 PTS → R 250.00</option>
+                    </select>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(251, 140, 0, 0.08)',
+                      fontSize: '12px',
+                      color: 'var(--text-primary, #212121)',
+                    }}
+                  >
+                    🎉 <strong>Chore Pass:</strong> Grants full exemption from domestic chores for one calendar day. Costs <strong>150 PTS</strong>.
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setIsRedeemModalOpen(false)}
+                    style={styles.secondaryButton}
+                    className="touch-target"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={redeeming || (redemptionType === 'cash_allowance' ? pointsToRedeem > userRewardPoints : 150 > userRewardPoints)}
+                    style={styles.primaryButton}
+                    className="touch-target"
+                  >
+                    {redeeming ? 'Redeeming...' : 'Confirm Redemption'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Admin Assign New Chore Modal */}
+      <AnimatePresence>
+        {isModalOpen && (
+          <div style={styles.modalOverlay} onClick={() => setIsModalOpen(false)}>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              transition={{ duration: 0.2 }}
+              style={styles.modalContent}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div style={styles.modalHeader}>
+                <h3 style={styles.modalTitle}>Assign New Chore</h3>
+                <button onClick={() => setIsModalOpen(false)} style={styles.modalCloseBtn} aria-label="Close modal">
+                  <X size={20} />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateChore} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div>
+                  <label style={styles.formLabel}>Chore Title *</label>
                   <input
                     type="text"
-                    placeholder="e.g., Wash dishes, Vacuum living room, Water plants"
+                    required
+                    placeholder="e.g. Wash Dinner Dishes, Vacuum Lounge"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    style={styles.input}
-                    required
-                    autoFocus
+                    style={styles.formInput}
                   />
                 </div>
 
-                <div style={styles.formRow}>
-                  <div style={{ ...styles.formGroup, flex: 1 }}>
-                    <label style={styles.label}>Assign To (Family Member Name)</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Sarah, Alex, Everyone"
-                      value={assignedTo}
-                      onChange={(e) => setAssignedTo(e.target.value)}
-                      style={styles.input}
-                      required
-                    />
-                  </div>
-                  <div style={{ ...styles.formGroup, width: '120px' }}>
-                    <label style={styles.label}>Points Value</label>
+                <div>
+                  <label style={styles.formLabel}>Assigned Member *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Alex, Sarah, or Anyone"
+                    value={assignedTo}
+                    onChange={(e) => setAssignedTo(e.target.value)}
+                    style={styles.formInput}
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div>
+                    <label style={styles.formLabel}>Points Awarded</label>
                     <input
                       type="number"
-                      min="1"
-                      max="1000"
+                      min="5"
+                      max="100"
                       value={points}
                       onChange={(e) => setPoints(e.target.value)}
-                      style={styles.input}
-                      required
+                      style={styles.formInput}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={styles.formLabel}>Due Date</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Today, 18:00"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      style={styles.formInput}
                     />
                   </div>
                 </div>
 
-                <div style={styles.formGroup}>
-                  <label style={styles.label}>Due Date (Optional)</label>
-                  <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    style={styles.input}
-                  />
-                </div>
-
-                <div style={styles.modalActions}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
                   <button
                     type="button"
                     onClick={() => setIsModalOpen(false)}
                     style={styles.secondaryButton}
+                    className="touch-target"
                   >
                     Cancel
                   </button>
-                  <motion.button 
-                    whileTap={{ scale: 0.95 }}
-                    type="submit" 
+                  <button
+                    type="submit"
                     style={styles.primaryButton}
+                    className="touch-target"
                   >
-                    Save & Assign Chore
-                  </motion.button>
+                    Assign Task
+                  </button>
                 </div>
               </form>
             </motion.div>
@@ -645,273 +900,321 @@ export default function Chores() {
 
 const styles = {
   container: {
-    padding: '24px 16px',
+    width: '100%',
     maxWidth: '1200px',
     margin: '0 auto',
-    width: '100%',
     boxSizing: 'border-box',
-    backgroundColor: 'transparent',
-    minHeight: '100%',
-    fontFamily: 'Inter, system-ui, sans-serif'
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '20px',
   },
   header: {
     display: 'flex',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: '24px',
+    alignItems: 'flex-start',
     flexWrap: 'wrap',
-    gap: '12px'
+    gap: '16px',
   },
   title: {
     fontSize: '24px',
-    fontWeight: '800',
+    fontWeight: 800,
     color: 'var(--text-primary, #212121)',
-    margin: 0
+    margin: '0 0 4px 0',
   },
   subtitle: {
     fontSize: '13px',
     color: 'var(--text-secondary, #757575)',
-    marginTop: '4px',
-    margin: 0
+    margin: 0,
+  },
+  badge: {
+    fontSize: '11px',
+    fontWeight: 700,
+    textTransform: 'uppercase',
+    color: 'var(--color-primary, #2E7D32)',
+    backgroundColor: 'rgba(46, 125, 50, 0.12)',
+    padding: '3px 8px',
+    borderRadius: '6px',
   },
   primaryButton: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: 'var(--color-primary, #2E7D32)',
     color: '#FFFFFF',
     border: 'none',
-    borderRadius: '10px',
-    padding: '10px 16px',
-    fontWeight: '700',
+    borderRadius: '12px',
+    padding: '10px 18px',
+    fontWeight: 700,
+    fontSize: '13px',
     cursor: 'pointer',
+    boxShadow: '0 4px 12px rgba(46, 125, 50, 0.25)',
+  },
+  redeemButton: {
     display: 'inline-flex',
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FB8C00',
+    color: '#FFFFFF',
+    border: 'none',
+    borderRadius: '12px',
+    padding: '10px 18px',
+    fontWeight: 700,
     fontSize: '13px',
-    boxShadow: '0 2px 8px rgba(46, 125, 50, 0.25)',
+    cursor: 'pointer',
+    boxShadow: '0 4px 12px rgba(251, 140, 0, 0.25)',
   },
   secondaryButton: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     color: 'var(--text-primary, #212121)',
-    border: '1px solid var(--border-color, #E0E0E0)',
-    borderRadius: '10px',
+    border: '1px solid var(--border-color, #E2E8F0)',
+    borderRadius: '12px',
     padding: '10px 16px',
-    fontWeight: '600',
+    fontWeight: 600,
+    fontSize: '13px',
     cursor: 'pointer',
-    fontSize: '13px'
   },
   rewardCard: {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
+    border: '1px solid var(--border-color, #E2E8F0)',
     borderRadius: '16px',
     padding: '20px',
-    border: '1px solid var(--border-color, #E2E8F0)',
-    marginBottom: '24px',
-    boxShadow: '0 4px 16px rgba(0,0,0,0.03)'
+    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
   },
   rewardHeader: {
     display: 'flex',
     alignItems: 'center',
-    gap: '12px',
-    marginBottom: '16px'
+    gap: '14px',
+    marginBottom: '16px',
   },
   rewardIconBadge: {
-    backgroundColor: 'rgba(46, 125, 50, 0.12)',
-    padding: '10px',
+    width: '46px',
+    height: '46px',
     borderRadius: '12px',
+    backgroundColor: 'rgba(46, 125, 50, 0.1)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   rewardTitle: {
-    fontSize: '17px',
-    fontWeight: '700',
+    margin: 0,
+    fontSize: '16px',
+    fontWeight: 700,
     color: 'var(--text-primary, #212121)',
-    margin: 0
   },
   rewardSubtitle: {
+    margin: '2px 0 0 0',
     fontSize: '13px',
     color: 'var(--text-secondary, #757575)',
-    margin: 0
   },
   rewardStatsGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-    gap: '14px'
+    gap: '12px',
   },
   statBox: {
+    padding: '12px 14px',
+    borderRadius: '12px',
     backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     border: '1px solid var(--border-color, #E2E8F0)',
-    borderRadius: '12px',
-    padding: '12px 16px',
     display: 'flex',
     flexDirection: 'column',
-    gap: '6px'
+    gap: '6px',
   },
   statLabel: {
     fontSize: '12px',
     color: 'var(--text-secondary, #757575)',
-    fontWeight: '600'
+    fontWeight: 600,
   },
   statValueText: {
-    fontSize: '20px',
-    fontWeight: '800',
-    color: 'var(--color-primary, #2E7D32)'
+    fontSize: '18px',
+    fontWeight: 800,
+    color: 'var(--color-primary, #2E7D32)',
   },
   filterBar: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: '16px',
+    gap: '12px',
     flexWrap: 'wrap',
-    gap: '12px'
-  },
-  filterChip: {
+    padding: '12px 16px',
+    borderRadius: '14px',
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
     border: '1px solid var(--border-color, #E2E8F0)',
+  },
+  filterChip: {
+    border: '1px solid var(--border-color, #E2E8F0)',
+    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     color: 'var(--text-secondary, #757575)',
     borderRadius: '20px',
     padding: '6px 14px',
-    fontSize: '12px',
+    fontSize: '12.5px',
+    fontWeight: 600,
     cursor: 'pointer',
-    fontWeight: '600'
+    transition: 'all 0.15s ease',
   },
   filterChipActive: {
     backgroundColor: 'var(--color-primary, #2E7D32)',
     color: '#FFFFFF',
-    borderColor: 'var(--color-primary, #2E7D32)'
+    borderColor: 'var(--color-primary, #2E7D32)',
   },
   choreList: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '10px'
+    gap: '10px',
   },
   choreCard: {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
-    borderRadius: '14px',
     border: '1px solid var(--border-color, #E2E8F0)',
+    borderRadius: '14px',
     padding: '14px 16px',
     display: 'flex',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    boxShadow: '0 2px 6px rgba(0,0,0,0.02)',
+    justifyContent: 'space-between',
+    gap: '12px',
     flexWrap: 'wrap',
-    gap: '12px'
   },
   choreLeft: {
     display: 'flex',
     alignItems: 'center',
-    gap: '14px'
+    gap: '12px',
+    flex: '1 1 240px',
   },
   iconToggleButton: {
     background: 'none',
     border: 'none',
-    cursor: 'pointer',
     padding: 0,
+    cursor: 'pointer',
     display: 'flex',
-    alignItems: 'center'
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   choreTaskTitle: {
+    margin: 0,
     fontSize: '14px',
-    fontWeight: '700',
-    margin: 0
+    fontWeight: 700,
   },
-  choreMeta: {
+  choreMetaRow: {
     display: 'flex',
-    gap: '14px',
-    marginTop: '4px',
-    flexWrap: 'wrap'
+    alignItems: 'center',
+    gap: '12px',
+    marginTop: '3px',
   },
   metaItem: {
+    display: 'inline-flex',
+    alignItems: 'center',
     fontSize: '12px',
     color: 'var(--text-secondary, #757575)',
-    display: 'flex',
-    alignItems: 'center'
   },
   choreRight: {
     display: 'flex',
     alignItems: 'center',
-    gap: '10px'
+    gap: '10px',
+  },
+  statusSelect: {
+    padding: '6px 10px',
+    borderRadius: '8px',
+    fontSize: '12px',
+    fontWeight: 600,
+    border: '1px solid',
+    cursor: 'pointer',
   },
   pointsBadge: {
-    display: 'flex',
+    display: 'inline-flex',
     alignItems: 'center',
-    gap: '4px',
-    backgroundColor: 'rgba(251, 140, 0, 0.12)',
-    color: 'var(--color-accent, #FB8C00)',
-    padding: '4px 8px',
-    borderRadius: '10px',
     fontSize: '12px',
-    fontWeight: '700',
-    border: '1px solid rgba(251, 140, 0, 0.25)'
+    fontWeight: 700,
+    color: 'var(--color-accent, #FB8C00)',
+    backgroundColor: 'rgba(251, 140, 0, 0.12)',
+    padding: '4px 8px',
+    borderRadius: '8px',
   },
-  emptyState: {
-    backgroundColor: 'var(--bg-surface, #FFFFFF)',
-    padding: '40px 20px',
-    textAlign: 'center',
-    borderRadius: '16px',
-    border: '1px dashed var(--border-color, #CBD5E1)',
+  deleteButton: {
+    background: 'none',
+    border: 'none',
+    padding: '4px',
+    cursor: 'pointer',
     display: 'flex',
-    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  emptyState: {
+    padding: '48px 24px',
+    textAlign: 'center',
+    backgroundColor: 'var(--bg-surface, #FFFFFF)',
+    border: '1px dashed var(--border-color, #E2E8F0)',
+    borderRadius: '16px',
   },
   modalOverlay: {
     position: 'fixed',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
+    inset: 0,
     backgroundColor: 'rgba(0,0,0,0.5)',
+    backdropFilter: 'blur(4px)',
+    WebkitBackdropFilter: 'blur(4px)',
     display: 'flex',
-    justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 10000,
-    backdropFilter: 'blur(3px)',
-    padding: '16px'
+    justifyContent: 'center',
+    zIndex: 2000,
+    padding: '16px',
   },
   modalContent: {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
-    borderRadius: '16px',
-    width: '100%',
-    maxWidth: '480px',
-    padding: '24px',
-    boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
     border: '1px solid var(--border-color, #E2E8F0)',
-    boxSizing: 'border-box'
+    borderRadius: '18px',
+    padding: '24px',
+    maxWidth: '480px',
+    width: '100%',
+    maxHeight: '90vh',
+    overflowY: 'auto',
+    boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
+  },
+  modalHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: '16px',
   },
   modalTitle: {
+    margin: 0,
     fontSize: '18px',
-    fontWeight: '800',
+    fontWeight: 800,
     color: 'var(--text-primary, #212121)',
-    margin: 0
   },
-  formGroup: {
-    marginBottom: '16px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px'
+  modalCloseBtn: {
+    background: 'none',
+    border: 'none',
+    color: 'var(--text-secondary, #757575)',
+    cursor: 'pointer',
+    padding: '4px',
   },
-  formRow: {
-    display: 'flex',
-    gap: '12px'
-  },
-  label: {
+  formLabel: {
+    display: 'block',
     fontSize: '12px',
-    fontWeight: '700',
-    color: 'var(--text-primary, #212121)'
+    fontWeight: 700,
+    color: 'var(--text-secondary, #757575)',
+    marginBottom: '6px',
   },
-  input: {
-    padding: '10px 12px',
-    borderRadius: '8px',
+  formInput: {
+    width: '100%',
+    padding: '10px 14px',
+    borderRadius: '10px',
     border: '1px solid var(--border-color, #E2E8F0)',
     backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
     color: 'var(--text-primary, #212121)',
-    fontSize: '14px',
-    outline: 'none',
+    fontSize: '13.5px',
     boxSizing: 'border-box',
-    width: '100%'
   },
-  modalActions: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    gap: '10px',
-    marginTop: '20px'
-  }
+  formSelect: {
+    width: '100%',
+    padding: '10px 14px',
+    borderRadius: '10px',
+    border: '1px solid var(--border-color, #E2E8F0)',
+    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+    color: 'var(--text-primary, #212121)',
+    fontSize: '13.5px',
+    boxSizing: 'border-box',
+    cursor: 'pointer',
+  },
 };

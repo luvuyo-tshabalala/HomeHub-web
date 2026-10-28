@@ -11,7 +11,10 @@ import {
   Users, 
   Sparkles,
   Compass,
-  UserPlus
+  HeartPulse,
+  Pill,
+  AlertTriangle,
+  Coins
 } from 'lucide-react';
 import { auth, db } from '../firebase/firebaseConfig';
 import { 
@@ -34,7 +37,7 @@ import ChoreLeaderboard from '../components/ChoreLeaderboard';
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { userProfile } = useAuth();
+  const { userProfile, refreshProfile } = useAuth();
   const { showSuccess } = useToast();
 
   const [currentUser, setCurrentUser] = useState(null);
@@ -47,9 +50,9 @@ export default function Dashboard() {
   // Data states
   const [chores, setChores] = useState([]);
   const [expenses, setExpenses] = useState([]);
-  const [publicChildBudgets, setPublicChildBudgets] = useState([]);
-  const [showPublicSubBudgets, setShowPublicSubBudgets] = useState(true);
+  const [healthRecords, setHealthRecords] = useState([]);
   const [familyMembers, setFamilyMembers] = useState([]);
+  const [memberRedemptions, setMemberRedemptions] = useState([]);
   const [upcomingEvents] = useState([
     { id: 'e1', title: 'Pediatric Checkup', dateLabel: 'Today, 14:30', tag: 'urgent', color: '#FB8C00' },
     { id: 'e2', title: 'Soccer Practice', dateLabel: 'Today, 17:00', tag: 'info', color: '#42A5F5' },
@@ -57,6 +60,7 @@ export default function Dashboard() {
   ]);
 
   const familyId = userProfile?.familyId || userProfile?.FamilyID || currentUser?.familyId || currentUser?.FamilyID;
+  const isAdmin = userProfile?.role === 'Admin' || userProfile?.role === 'Parent' || currentUser?.role === 'Admin';
 
   // 1. Fetch User Profile
   useEffect(() => {
@@ -76,6 +80,7 @@ export default function Dashboard() {
               familyId: normalizedFamilyId,
               FamilyID: normalizedFamilyId,
               photoURL: data.photoURL || user.photoURL || null,
+              rewardPoints: Number(data.rewardPoints ?? data.points ?? 0),
             });
           } else {
             setCurrentUser({
@@ -85,18 +90,11 @@ export default function Dashboard() {
               familyId: null,
               FamilyID: null,
               photoURL: user.photoURL || null,
+              rewardPoints: 0,
             });
           }
         } catch (err) {
           console.warn('Dashboard profile fallback applied:', err);
-          setCurrentUser({
-            uid: user.uid,
-            fullName: user.displayName || 'Family Member',
-            role: 'Member',
-            familyId: null,
-            FamilyID: null,
-            photoURL: user.photoURL || null,
-          });
         }
       } else {
         navigate('/login');
@@ -134,7 +132,7 @@ export default function Dashboard() {
     const unsub1 = onSnapshot(q1, (snapshot) => {
       map1 = handleSnapshot(snapshot);
       merge();
-    }, (err) => console.warn('Chores listener error (familyId):', err));
+    }, () => {});
 
     const unsub2 = onSnapshot(q2, (snapshot) => {
       map2 = handleSnapshot(snapshot);
@@ -147,12 +145,52 @@ export default function Dashboard() {
     };
   }, [familyId]);
 
-  // 3. Real-time Expenses & Public Child Budgets Listener
+  // 3. Real-time Health Records Listener (Requirement 4)
   useEffect(() => {
     if (!familyId) return;
 
-    const expensesQuery1 = query(collection(db, 'expenses'), where('FamilyID', '==', familyId));
-    const expensesQuery2 = query(collection(db, 'expenses'), where('familyId', '==', familyId));
+    const healthRef = collection(db, 'healthRecords');
+    const q1 = query(healthRef, where('familyId', '==', familyId));
+    const q2 = query(healthRef, where('FamilyID', '==', familyId));
+
+    const handleHealthDocs = (snap) => {
+      const map = new Map();
+      snap.docs.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
+      return map;
+    };
+
+    let hmap1 = new Map();
+    let hmap2 = new Map();
+
+    const mergeHealth = () => {
+      const merged = new Map([...hmap1, ...hmap2]);
+      const list = Array.from(merged.values());
+      list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      setHealthRecords(list);
+    };
+
+    const unsubH1 = onSnapshot(q1, (snap) => {
+      hmap1 = handleHealthDocs(snap);
+      mergeHealth();
+    }, () => {});
+
+    const unsubH2 = onSnapshot(q2, (snap) => {
+      hmap2 = handleHealthDocs(snap);
+      mergeHealth();
+    }, () => {});
+
+    return () => {
+      unsubH1();
+      unsubH2();
+    };
+  }, [familyId]);
+
+  // 4. Real-time Household Expenses Listener
+  useEffect(() => {
+    if (!familyId) return;
+
+    const expensesQuery1 = query(collection(db, 'expenses'), where('familyId', '==', familyId));
+    const expensesQuery2 = query(collection(db, 'expenses'), where('FamilyID', '==', familyId));
 
     const handleExpenseDocs = (snap) => {
       const map = new Map();
@@ -177,24 +215,13 @@ export default function Dashboard() {
       mergeExpenses();
     }, () => {});
 
-    const childBudgetsQuery = query(
-      collection(db, 'child_budgets'), 
-      where('familyId', '==', familyId),
-      where('isPublic', '==', true)
-    );
-    const unsubChildBudgets = onSnapshot(childBudgetsQuery, (snapshot) => {
-      const items = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      setPublicChildBudgets(items);
-    }, (err) => console.warn('Child budgets error:', err));
-
     return () => {
       unsubE1();
       unsubE2();
-      unsubChildBudgets();
     };
   }, [familyId]);
 
-  // 4. Real-time Family Members Listener
+  // 5. Full Household Members Directory (Requirement 4)
   useEffect(() => {
     if (!familyId || !currentUser) return;
 
@@ -205,7 +232,7 @@ export default function Dashboard() {
     const handleDocs = (docs) => {
       const memberMap = new Map();
 
-      // Ensure current user is included
+      // Ensure current user is explicitly in the directory
       memberMap.set(currentUser.uid || 'current', {
         id: currentUser.uid || 'current',
         fullName: currentUser.fullName || 'You',
@@ -213,6 +240,7 @@ export default function Dashboard() {
         photoURL: currentUser.photoURL || null,
         isOnline: true,
         isCurrentUser: true,
+        currentLocation: currentUser.currentLocation || null,
       });
 
       docs.forEach((d) => {
@@ -224,36 +252,68 @@ export default function Dashboard() {
           photoURL: data.photoURL || null,
           isOnline: true,
           isCurrentUser: d.id === currentUser.uid,
+          currentLocation: data.currentLocation || null,
         });
       });
 
-      setFamilyMembers(Array.from(memberMap.values()));
+      const list = Array.from(memberMap.values());
+      // Admins first, then alphabetical
+      list.sort((a, b) => {
+        if (a.isCurrentUser) return -1;
+        if (b.isCurrentUser) return 1;
+        if (a.role === 'Admin' && b.role !== 'Admin') return -1;
+        if (a.role !== 'Admin' && b.role === 'Admin') return 1;
+        return a.fullName.localeCompare(b.fullName);
+      });
+
+      setFamilyMembers(list);
     };
 
-    const unsub1 = onSnapshot(q1, (snapshot) => {
-      handleDocs(snapshot.docs);
-    }, () => {
-      setFamilyMembers([{
-        id: currentUser.uid || 'current',
-        fullName: currentUser.fullName || 'You',
-        role: currentUser.role || 'Member',
-        photoURL: currentUser.photoURL || null,
-        isOnline: true,
-        isCurrentUser: true,
-      }]);
-    });
+    let m1 = new Map();
+    let m2 = new Map();
 
-    const unsub2 = onSnapshot(q2, (snapshot) => {
-      handleDocs(snapshot.docs);
+    const mergeMembers = () => {
+      const merged = Array.from(new Map([...m1, ...m2]).values());
+      handleDocs(merged);
+    };
+
+    const unsubM1 = onSnapshot(q1, (snap) => {
+      snap.docs.forEach(d => m1.set(d.id, d));
+      mergeMembers();
+    }, () => {});
+
+    const unsubM2 = onSnapshot(q2, (snap) => {
+      snap.docs.forEach(d => m2.set(d.id, d));
+      mergeMembers();
     }, () => {});
 
     return () => {
-      unsub1();
-      unsub2();
+      unsubM1();
+      unsubM2();
     };
   }, [familyId, currentUser]);
 
-  // Quick Chore Status Advancement with atomic points crediting
+  // 6. Member Redemptions (for Member view)
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!user || !familyId || isAdmin) return;
+
+    const redemptionsRef = collection(db, 'pointRedemptions');
+    const q = query(
+      redemptionsRef,
+      where('familyId', '==', familyId),
+      where('userId', '==', user.uid)
+    );
+
+    const unsub = onSnapshot(q, (snap) => {
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setMemberRedemptions(list);
+    }, () => {});
+
+    return () => unsub();
+  }, [familyId, isAdmin]);
+
+  // Quick Chore Status Advancement
   const handleToggleChore = async (chore) => {
     const isCompleted = chore.status === 'Completed';
     const nextStatus = isCompleted ? 'Pending' : 'Completed';
@@ -283,6 +343,7 @@ export default function Dashboard() {
 
         triggerChoreCelebration();
         showSuccess(`Chore "${chore.title}" finished! +${pointsToAdd} PTS 🎉`);
+        if (refreshProfile) refreshProfile();
       } else {
         await updateDoc(doc(db, 'chores', chore.id), {
           status: 'Pending',
@@ -302,10 +363,12 @@ export default function Dashboard() {
 
   // Budget calculations
   const totalCoreExpenses = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-  const totalChildPocketMoney = publicChildBudgets.reduce((sum, b) => sum + (Number(b.pocketMoneyBalance) || 0), 0);
-  const grandTotalSpent = showPublicSubBudgets ? totalCoreExpenses + totalChildPocketMoney : totalCoreExpenses;
   const monthlyCap = 25000;
-  const budgetRatio = Math.min(100, Math.round((grandTotalSpent / monthlyCap) * 100));
+  const budgetRatio = Math.min(100, Math.round((totalCoreExpenses / monthlyCap) * 100));
+
+  // Member allowance points
+  const memberPoints = Number(userProfile?.rewardPoints ?? userProfile?.points ?? currentUser?.rewardPoints ?? 0);
+  const cashAllowanceVal = (memberPoints / 100) * 50;
 
   if (loading) {
     return (
@@ -315,7 +378,7 @@ export default function Dashboard() {
           <div className="skeleton-shimmer" style={{ width: '320px', height: '36px' }} />
         </div>
         <div style={styles.dashboardGrid}>
-          {[1, 2, 3, 4, 5].map((i) => (
+          {[1, 2, 3, 4, 5, 6].map((i) => (
             <div key={i} style={styles.card}>
               <div className="skeleton-shimmer" style={{ width: '50%', height: '24px', marginBottom: '14px' }} />
               <div className="skeleton-shimmer" style={{ width: '90%', height: '60px' }} />
@@ -350,11 +413,11 @@ export default function Dashboard() {
           </div>
           <h1 style={styles.title}>Welcome back, {currentUser?.fullName?.split(' ')[0] || 'Friend'}! 👋</h1>
           <p style={styles.subtitle}>
-            Overview of pending chores, family budget, active members, leaderboard, and shared agenda.
+            Overview of pending chores, family budget, active members, health records, and live radar.
           </p>
         </div>
 
-        <button onClick={() => navigate('/profile')} style={styles.profileBtn}>
+        <button onClick={() => navigate('/profile')} style={styles.profileBtn} className="touch-target">
           <div style={styles.avatarCircle}>
             {activePhoto ? (
               <img
@@ -382,7 +445,7 @@ export default function Dashboard() {
         <ChoreLeaderboard familyId={familyId} isWidget={true} />
       </div>
 
-      {/* 5-Container Responsive Grid Layout */}
+      {/* 6-Container Responsive Grid Layout */}
       <div style={styles.dashboardGrid}>
         
         {/* CONTAINER 1: CHORES CONTAINER */}
@@ -397,7 +460,7 @@ export default function Dashboard() {
                 </span>
               </div>
             </div>
-            <button onClick={() => navigate('/chores')} style={styles.linkBtn}>
+            <button onClick={() => navigate('/chores')} style={styles.linkBtn} className="touch-target">
               View All <ChevronRight size={14} />
             </button>
           </div>
@@ -409,7 +472,7 @@ export default function Dashboard() {
                 <p style={{ margin: 0, fontSize: '13px' }}>All chores completed! Great teamwork.</p>
               </div>
             ) : (
-              chores.slice(0, 4).map((chore) => {
+              chores.slice(0, 3).map((chore) => {
                 const isDone = chore.status === 'Completed';
                 return (
                   <div
@@ -424,7 +487,6 @@ export default function Dashboard() {
                       backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
                       border: '1px solid var(--border-color, #E2E8F0)',
                       cursor: 'pointer',
-                      transition: 'all 0.15s ease',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -478,117 +540,153 @@ export default function Dashboard() {
           </div>
         </motion.div>
 
-        {/* CONTAINER 2: BUDGET CONTAINER WITH DONUT CHART */}
+        {/* CONTAINER 2: BUDGET & ALLOWANCE CONTAINER (Role-Split) */}
         <motion.div whileHover={{ y: -2 }} style={styles.card}>
           <div style={styles.cardHeader}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <AnimatedPageIcon icon={DollarSign} color="var(--color-accent, #FB8C00)" bgColor="rgba(251, 140, 0, 0.12)" size={20} containerSize={38} />
               <div>
-                <h2 style={styles.cardTitle}>Budget Breakdown</h2>
-                <span style={styles.cardSubtitle}>R {grandTotalSpent.toLocaleString()} of R {monthlyCap.toLocaleString()}</span>
+                <h2 style={styles.cardTitle}>{isAdmin ? 'Budget Breakdown' : 'My Pocket Allowance'}</h2>
+                <span style={styles.cardSubtitle}>
+                  {isAdmin
+                    ? `R ${totalCoreExpenses.toLocaleString()} of R ${monthlyCap.toLocaleString()}`
+                    : `${memberPoints} PTS Balance (~R ${cashAllowanceVal.toFixed(2)})`}
+                </span>
               </div>
             </div>
-            <button onClick={() => navigate('/budget')} style={styles.linkBtn}>
+            <button onClick={() => navigate('/budget')} style={styles.linkBtn} className="touch-target">
               Full Ledger <ChevronRight size={14} />
             </button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '18px', marginTop: '12px' }}>
-            <div style={{ position: 'relative', width: '100px', height: '100px', flexShrink: 0 }}>
-              <svg width="100" height="100" viewBox="0 0 100 100" style={{ transform: 'rotate(-90deg)' }}>
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="38"
-                  fill="transparent"
-                  stroke="var(--border-color, #E2E8F0)"
-                  strokeWidth="12"
-                />
-                <motion.circle
-                  cx="50"
-                  cy="50"
-                  r="38"
-                  fill="transparent"
-                  stroke={budgetRatio > 90 ? '#FB8C00' : 'var(--color-primary, #2E7D32)'}
-                  strokeWidth="12"
-                  strokeDasharray="238.76"
-                  initial={{ strokeDashoffset: 238.76 }}
-                  animate={{ strokeDashoffset: 238.76 - (238.76 * budgetRatio) / 100 }}
-                  transition={{ duration: 1.2, ease: 'easeOut' }}
-                  strokeLinecap="round"
-                />
-              </svg>
+          {isAdmin ? (
+            /* Admin Household Donut View */
+            <div style={{ display: 'flex', alignItems: 'center', gap: '18px', marginTop: '12px' }}>
+              <div style={{ position: 'relative', width: '90px', height: '90px', flexShrink: 0 }}>
+                <svg width="90" height="90" viewBox="0 0 100 100" style={{ transform: 'rotate(-90deg)' }}>
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="38"
+                    fill="transparent"
+                    stroke="var(--border-color, #E2E8F0)"
+                    strokeWidth="12"
+                  />
+                  <motion.circle
+                    cx="50"
+                    cy="50"
+                    r="38"
+                    fill="transparent"
+                    stroke={budgetRatio > 90 ? '#FB8C00' : 'var(--color-primary, #2E7D32)'}
+                    strokeWidth="12"
+                    strokeDasharray="238.76"
+                    initial={{ strokeDashoffset: 238.76 }}
+                    animate={{ strokeDashoffset: 238.76 - (238.76 * budgetRatio) / 100 }}
+                    transition={{ duration: 1.0, ease: 'easeOut' }}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
+                    {budgetRatio}%
+                  </span>
+                  <span style={{ fontSize: '9px', fontWeight: 600, color: 'var(--text-secondary, #757575)' }}>
+                    used
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                  <span style={{ color: 'var(--text-secondary, #757575)' }}>Total Spent</span>
+                  <strong style={{ color: 'var(--text-primary, #212121)' }}>R {totalCoreExpenses.toFixed(0)}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                  <span style={{ color: 'var(--text-secondary, #757575)' }}>Cap Limit</span>
+                  <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>R {monthlyCap.toLocaleString()}</strong>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Member Personal Allowance View */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '12px' }}>
               <div
                 style={{
-                  position: 'absolute',
-                  inset: 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
-                  {budgetRatio}%
-                </span>
-                <span style={{ fontSize: '9px', fontWeight: 600, color: 'var(--text-secondary, #757575)' }}>
-                  used
-                </span>
-              </div>
-            </div>
-
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                <span style={{ color: 'var(--text-secondary, #757575)' }}>Household Core</span>
-                <strong style={{ color: 'var(--text-primary, #212121)' }}>R {totalCoreExpenses.toFixed(0)}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                <span style={{ color: 'var(--text-secondary, #757575)' }}>Public Sub-Budgets</span>
-                <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>R {totalChildPocketMoney.toFixed(0)}</strong>
-              </div>
-
-              <label
-                style={{
+                  padding: '12px',
+                  borderRadius: '12px',
+                  backgroundColor: 'rgba(46, 125, 50, 0.08)',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '11px',
-                  color: 'var(--text-secondary, #757575)',
-                  cursor: 'pointer',
-                  marginTop: '4px',
+                  justifyContent: 'space-between',
                 }}
               >
-                <input
-                  type="checkbox"
-                  checked={showPublicSubBudgets}
-                  onChange={(e) => setShowPublicSubBudgets(e.target.checked)}
-                  style={{ width: '13px', height: '13px', accentColor: 'var(--color-primary, #2E7D32)' }}
-                />
-                <span>Include child allocations</span>
-              </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Coins size={18} color="var(--color-primary, #2E7D32)" />
+                  <div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>Your Balance</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--color-primary, #2E7D32)' }}>
+                      {memberPoints} PTS
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => navigate('/chores')}
+                  style={{
+                    backgroundColor: 'var(--color-primary, #2E7D32)',
+                    color: '#FFFFFF',
+                    border: 'none',
+                    borderRadius: '8px',
+                    padding: '6px 12px',
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Redeem
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '0 4px' }}>
+                <span style={{ color: 'var(--text-secondary, #757575)' }}>Cash Value:</span>
+                <strong style={{ color: 'var(--color-accent, #FB8C00)' }}>R {cashAllowanceVal.toFixed(2)}</strong>
+              </div>
+              {memberRedemptions.length > 0 && (
+                <div style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', padding: '0 4px' }}>
+                  {memberRedemptions.length} reward {memberRedemptions.length === 1 ? 'voucher' : 'vouchers'} redeemed
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </motion.div>
 
-        {/* CONTAINER 3: FAMILY MEMBERS & ONLINE STATUS */}
+        {/* CONTAINER 3: FULL HOUSEHOLD MEMBERS DIRECTORY (Requirement 4) */}
         <motion.div whileHover={{ y: -2 }} style={styles.card}>
           <div style={styles.cardHeader}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <AnimatedPageIcon icon={Users} color="var(--color-secondary, #42A5F5)" bgColor="rgba(66, 165, 245, 0.12)" size={20} containerSize={38} />
               <div>
-                <h2 style={styles.cardTitle}>Family Members</h2>
+                <h2 style={styles.cardTitle}>Household Members</h2>
                 <span style={styles.cardSubtitle}>
-                  {familyMembers.length} {familyMembers.length === 1 ? 'member' : 'members'} in household
+                  {familyMembers.length} active family accounts
                 </span>
               </div>
             </div>
-            <button onClick={() => navigate('/profile')} style={styles.linkBtn}>
+            <button onClick={() => navigate('/profile')} style={styles.linkBtn} className="touch-target">
               Settings <ChevronRight size={14} />
             </button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '12px' }}>
-            {familyMembers.map((member) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px' }}>
+            {familyMembers.slice(0, 4).map((member) => (
               <div
                 key={member.id}
                 style={{
@@ -650,7 +748,7 @@ export default function Dashboard() {
 
                 <span
                   style={{
-                    fontSize: '10.5px',
+                    fontSize: '10px',
                     fontWeight: 700,
                     padding: '2px 8px',
                     borderRadius: '10px',
@@ -662,30 +760,78 @@ export default function Dashboard() {
                 </span>
               </div>
             ))}
+          </div>
+        </motion.div>
 
-            {familyMembers.length <= 1 && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  padding: '8px 12px',
-                  borderRadius: '10px',
-                  backgroundColor: 'rgba(66, 165, 245, 0.08)',
-                  border: '1px dashed var(--color-secondary, #42A5F5)',
-                  fontSize: '12px',
-                  color: 'var(--text-secondary, #757575)',
-                  marginTop: '4px',
-                }}
-              >
-                <UserPlus size={16} color="var(--color-secondary, #42A5F5)" />
-                <span>Share invite code <strong>{familyId}</strong> to add family members!</span>
+        {/* CONTAINER 4: HEALTH TRACKING WIDGET (Requirement 4) */}
+        <motion.div whileHover={{ y: -2 }} style={styles.card}>
+          <div style={styles.cardHeader}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <AnimatedPageIcon icon={HeartPulse} color="#EF4444" bgColor="rgba(239, 68, 68, 0.12)" size={20} containerSize={38} pulse={true} />
+              <div>
+                <h2 style={styles.cardTitle}>Family Health Vault</h2>
+                <span style={styles.cardSubtitle}>
+                  {healthRecords.length} active prescriptions & checkups
+                </span>
               </div>
+            </div>
+            <button onClick={() => navigate('/health')} style={styles.linkBtn} className="touch-target">
+              View Health Vault <ChevronRight size={14} />
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '12px' }}>
+            {healthRecords.length === 0 ? (
+              <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-secondary, #757575)' }}>
+                <HeartPulse size={30} color="#EF4444" style={{ opacity: 0.5, marginBottom: '6px' }} />
+                <p style={{ margin: 0, fontSize: '13px' }}>No active prescriptions or checkups logged.</p>
+              </div>
+            ) : (
+              healthRecords.slice(0, 3).map((rec) => (
+                <div
+                  key={rec.id}
+                  onClick={() => navigate('/health')}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '9px 12px',
+                    borderRadius: '12px',
+                    backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+                    border: '1px solid var(--border-color, #E2E8F0)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    {rec.category === 'Medication' ? (
+                      <Pill size={16} color="#10B981" />
+                    ) : rec.category === 'Allergy' ? (
+                      <AlertTriangle size={16} color="#EF4444" />
+                    ) : (
+                      <HeartPulse size={16} color="#3B82F6" />
+                    )}
+                    <div>
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                        {rec.title}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>
+                        {rec.member} • {rec.status || rec.category}
+                      </div>
+                    </div>
+                  </div>
+
+                  {rec.date && (
+                    <span style={{ fontSize: '10.5px', color: 'var(--text-secondary, #757575)', fontWeight: 600 }}>
+                      {rec.date}
+                    </span>
+                  )}
+                </div>
+              ))
             )}
           </div>
         </motion.div>
 
-        {/* CONTAINER 4: CALENDAR MINI-CONTAINER */}
+        {/* CONTAINER 5: CALENDAR MINI-CONTAINER */}
         <motion.div whileHover={{ y: -2 }} style={styles.card}>
           <div style={styles.cardHeader}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -695,7 +841,7 @@ export default function Dashboard() {
                 <span style={styles.cardSubtitle}>Today & Tomorrow</span>
               </div>
             </div>
-            <button onClick={() => navigate('/calendar')} style={styles.linkBtn}>
+            <button onClick={() => navigate('/calendar')} style={styles.linkBtn} className="touch-target">
               Full Schedule <ChevronRight size={14} />
             </button>
           </div>
@@ -708,7 +854,7 @@ export default function Dashboard() {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  padding: '10px 12px',
+                  padding: '9px 12px',
                   borderRadius: '12px',
                   backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
                   border: '1px solid var(--border-color, #E2E8F0)',
@@ -718,7 +864,7 @@ export default function Dashboard() {
                   <div
                     style={{
                       width: '6px',
-                      height: '28px',
+                      height: '26px',
                       borderRadius: '3px',
                       backgroundColor: evt.color,
                     }}
@@ -751,17 +897,17 @@ export default function Dashboard() {
           </div>
         </motion.div>
 
-        {/* CONTAINER 5: LOCATION MINI-CONTAINER */}
+        {/* CONTAINER 6: LOCATION RADAR MINI-CONTAINER */}
         <motion.div whileHover={{ y: -2 }} style={styles.card}>
           <div style={styles.cardHeader}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <AnimatedPageIcon icon={MapPin} color="#8B5CF6" bgColor="rgba(139, 92, 246, 0.12)" size={20} containerSize={38} pulse={true} />
               <div>
-                <h2 style={styles.cardTitle}>Live Location Preview</h2>
-                <span style={styles.cardSubtitle}>{familyMembers.length} active on radar</span>
+                <h2 style={styles.cardTitle}>Live Location Radar</h2>
+                <span style={styles.cardSubtitle}>{familyMembers.length} members on perimeter</span>
               </div>
             </div>
-            <button onClick={() => navigate('/location')} style={styles.linkBtn}>
+            <button onClick={() => navigate('/location')} style={styles.linkBtn} className="touch-target">
               Live Map <ChevronRight size={14} />
             </button>
           </div>
@@ -812,7 +958,7 @@ export default function Dashboard() {
                 <Compass size={14} /> Home Perimeter Secured
               </div>
               <span style={{ fontSize: '10px', color: 'var(--text-secondary, #757575)' }}>
-                Tap for real-time Leaflet family radar
+                Tap for real-time family radar & Google Maps links
               </span>
             </div>
           </div>
@@ -825,7 +971,7 @@ export default function Dashboard() {
 
 const styles = {
   pageContainer: {
-    padding: '24px 16px',
+    padding: '0',
     maxWidth: '1200px',
     margin: '0 auto',
     width: '100%',
@@ -858,16 +1004,16 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: '10px',
+    padding: '6px 12px',
+    borderRadius: '12px',
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
     border: '1px solid var(--border-color, #E2E8F0)',
-    padding: '6px 14px',
-    borderRadius: '24px',
     cursor: 'pointer',
-    boxShadow: '0 2px 6px rgba(0,0,0,0.04)',
+    boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
   },
   avatarCircle: {
-    width: '34px',
-    height: '34px',
+    width: '36px',
+    height: '36px',
     borderRadius: '50%',
     backgroundColor: 'var(--color-primary, #2E7D32)',
     color: '#FFFFFF',
@@ -875,28 +1021,32 @@ const styles = {
     alignItems: 'center',
     justifyContent: 'center',
     fontWeight: 700,
-    fontSize: '12px',
+    fontSize: '13px',
     overflow: 'hidden',
   },
   dashboardGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-    gap: '16px',
+    gap: '20px',
   },
   card: {
     backgroundColor: 'var(--bg-surface, #FFFFFF)',
-    borderRadius: '16px',
-    padding: '18px',
     border: '1px solid var(--border-color, #E2E8F0)',
-    boxShadow: '0 4px 18px rgba(0,0,0,0.03)',
+    borderRadius: '16px',
+    padding: '18px 20px',
+    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'space-between',
   },
   cardHeader: {
     display: 'flex',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: '8px',
   },
   cardTitle: {
-    fontSize: '15px',
+    fontSize: '16px',
     fontWeight: 700,
     color: 'var(--text-primary, #212121)',
     margin: 0,
@@ -906,15 +1056,15 @@ const styles = {
     color: 'var(--text-secondary, #757575)',
   },
   linkBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '2px',
     background: 'none',
     border: 'none',
     color: 'var(--color-primary, #2E7D32)',
     fontSize: '12px',
     fontWeight: 700,
     cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
-    padding: 0,
+    padding: '4px 6px',
   },
 };
