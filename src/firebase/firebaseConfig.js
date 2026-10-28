@@ -1,6 +1,12 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { 
+  initializeFirestore, 
+  getFirestore, 
+  persistentLocalCache, 
+  persistentMultipleTabManager 
+} from "firebase/firestore";
+import { getStorage } from "firebase/storage";
 
 // Fallback configuration to prevent blank screen crashes if environment variables are not yet loaded
 const fallbackConfig = {
@@ -43,7 +49,39 @@ if (missingKeys.length > 0) {
 
 // Initialize Firebase singleton
 export const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-export const auth = getAuth(app);
-export const db = getFirestore(app);
+
+// Safe Auth Initialization
+let authInstance;
+try {
+  authInstance = getAuth(app);
+} catch (authErr) {
+  console.error('[Firebase Auth Error]:', authErr);
+  authInstance = getAuth();
+}
+export const auth = authInstance;
+
+// Configure persistent offline cache support for Cloud Firestore using persistentMultipleTabManager
+let firestoreInstance;
+try {
+  firestoreInstance = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
+  });
+} catch (cacheErr) {
+  console.warn('[Firestore Initialization Note]: Reusing existing Firestore instance or fallback:', cacheErr?.message || cacheErr);
+  firestoreInstance = getFirestore(app);
+}
+export const db = firestoreInstance;
+
+// Safe Storage Initialization
+let storageInstance;
+try {
+  storageInstance = getStorage(app);
+} catch (storageErr) {
+  console.error('[Firebase Storage Error]:', storageErr);
+  storageInstance = getStorage();
+}
+export const storage = storageInstance;
 
 export default app;

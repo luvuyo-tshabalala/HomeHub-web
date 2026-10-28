@@ -10,14 +10,15 @@ import {
   Lock, 
   Eye, 
   EyeOff, 
-  ShieldCheck, 
-  UserPlus,
-  Users,
-  AlertCircle
+  UserPlus, 
+  AlertCircle 
 } from 'lucide-react';
 import AuthLayout from '../components/AuthLayout';
 import FormInput from '../components/FormInput';
 import { useToast } from '../context/ToastContext';
+
+// RFC 5322 compliant email regex
+const RFC_EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
 
 export default function Register() {
   const navigate = useNavigate();
@@ -27,7 +28,6 @@ export default function Register() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [selectedRoleType, setSelectedRoleType] = useState('Parent'); // 'Parent' | 'Child'
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const [showPassword, setShowPassword] = useState(false);
@@ -67,7 +67,6 @@ export default function Register() {
   const validateForm = () => {
     const trimmedName = fullName.trim();
     const trimmedEmail = email.trim();
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const hasMixedLetters = /[a-z]/.test(password) && /[A-Z]/.test(password);
     const hasNumbers = /[0-9]/.test(password);
 
@@ -76,11 +75,11 @@ export default function Register() {
       return false;
     }
     if (trimmedName.length < 2) {
-      setError('Please provide your full name (at least 2 characters).');
+      setError('Please provide your full legal name (at least 2 characters).');
       return false;
     }
-    if (!emailRegex.test(trimmedEmail)) {
-      setError('Please provide a valid email address.');
+    if (!RFC_EMAIL_REGEX.test(trimmedEmail)) {
+      setError('Please provide a valid email address format.');
       return false;
     }
     if (password.length < 6) {
@@ -117,25 +116,26 @@ export default function Register() {
       );
       const user = userCredential.user;
 
-      // Role-Based Access Control Sanitization:
-      // In compliance with Firestore rules, initial registrations must have role 'Member'
-      // and familyId null. Minors are strictly prohibited from role escalation.
-      const sanitizedRole = 'Member';
-
+      // In compliance with functional RBAC specifications, every newly registered user
+      // is initialized with role: 'Member' and familyId: null.
       await setDoc(doc(db, 'users', user.uid), {
         userId: user.uid,
         fullName: fullName.trim(),
         email: user.email,
-        role: sanitizedRole,
-        intendedRole: selectedRoleType === 'Child' ? 'Child' : 'Parent',
+        role: 'Member',
         familyId: null,
         FamilyID: null,
+        rewardPoints: 0,
+        points: 0,
+        completedChoresCount: 0,
+        streak: 0,
         privacyConsent: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
       showSuccess('Account created! Proceeding to household onboarding 🎉');
+      // Mandatory Join Gateway: immediately redirect to /join-family
       navigate('/join-family');
     } catch (err) {
       let msg = 'Registration failed. Please try again.';
@@ -211,63 +211,6 @@ export default function Register() {
           required
           disabled={loading}
         />
-
-        {/* Family Role Intent Selector with RBAC guidance */}
-        <div style={{ marginBottom: '16px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary, #757575)', marginBottom: '8px' }}>
-            Household Role
-          </label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <button
-              type="button"
-              onClick={() => setSelectedRoleType('Parent')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                padding: '12px',
-                borderRadius: '12px',
-                border: selectedRoleType === 'Parent' ? '2px solid var(--color-primary, #2E7D32)' : '1px solid var(--border-color, #E2E8F0)',
-                backgroundColor: selectedRoleType === 'Parent' ? 'rgba(46, 125, 50, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
-                color: selectedRoleType === 'Parent' ? 'var(--color-primary, #2E7D32)' : 'var(--text-secondary, #757575)',
-                fontWeight: selectedRoleType === 'Parent' ? 700 : 500,
-                fontSize: '13px',
-                cursor: 'pointer',
-              }}
-            >
-              <ShieldCheck size={18} />
-              <span>Parent / Guardian</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedRoleType('Child')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                padding: '12px',
-                borderRadius: '12px',
-                border: selectedRoleType === 'Child' ? '2px solid var(--color-secondary, #42A5F5)' : '1px solid var(--border-color, #E2E8F0)',
-                backgroundColor: selectedRoleType === 'Child' ? 'rgba(66, 165, 245, 0.08)' : 'var(--bg-surface-subtle, #FAFAFA)',
-                color: selectedRoleType === 'Child' ? 'var(--color-secondary, #42A5F5)' : 'var(--text-secondary, #757575)',
-                fontWeight: selectedRoleType === 'Child' ? 700 : 500,
-                fontSize: '13px',
-                cursor: 'pointer',
-              }}
-            >
-              <Users size={18} />
-              <span>Child / Member</span>
-            </button>
-          </div>
-          <span style={{ display: 'block', fontSize: '11px', color: 'var(--text-secondary, #757575)', marginTop: '6px' }}>
-            {selectedRoleType === 'Child' 
-              ? '🛡️ Protected minor profile. Administrative privileges are restricted.' 
-              : '🔑 Household administrator privileges will be assigned upon family hub creation.'}
-          </span>
-        </div>
 
         <FormInput
           label="Password"

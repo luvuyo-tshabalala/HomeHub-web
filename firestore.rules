@@ -48,18 +48,22 @@ service cloud.firestore {
         (request.resource.data.role == 'Member' || request.resource.data.role == 'Child') &&
         (request.resource.data.familyId == null);
 
-      // Updates: Users cannot elevate themselves to Admin or tamper with points.
+      // Updates: Users can update their profile information, photo, settings, and points upon chore completion
       // Family Admins can update roles and bind members upon join request approval.
       allow update: if isOwner(userId) && 
-        // If user is updating their own profile without family assignment, prevent self-elevation
         (
-          // Self-updating name, badge, settings, or initial family creation
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'avatarBadge', 'settings', 'updatedAt', 'privacyConsent']) ||
-          // Admin elevation during new household creation (JoinFamily)
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'fullName', 'avatarBadge', 'settings', 'updatedAt', 'privacyConsent', 
+            'photoURL', 'points', 'rewardPoints', 'streak', 'completedChoresCount', 
+            'familyId', 'FamilyID'
+          ]) ||
           (resource.data.familyId == null && request.resource.data.role == 'Admin')
         ) ||
-        // Family admin approving member or awarding points
-        (isAuthenticated() && isFamilyAdmin(resource.data.familyId));
+        // Family admin approving member, delegating roles, or awarding points
+        (isAuthenticated() && (
+          isFamilyAdmin(resource.data.familyId) || 
+          isFamilyAdmin(request.resource.data.familyId)
+        ));
 
       allow delete: if false;
     }
@@ -101,10 +105,8 @@ service cloud.firestore {
 
       // Only Family Admins can approve or decline requests; applicants can cancel their pending request
       allow update: if isAuthenticated() && (
-        // Family Admin approving or rejecting
         (isFamilyAdmin(resource.data.familyId) && 
          (request.resource.data.status == 'approved' || request.resource.data.status == 'rejected')) ||
-        // Applicant cancelling their request
         (resource.data.userId == request.auth.uid && request.resource.data.status == 'cancelled')
       );
 
@@ -116,28 +118,46 @@ service cloud.firestore {
     // CHORES MANAGEMENT & GAMIFICATION (chores)
     // -------------------------------------------------------------------------
     match /chores/{choreId} {
-      // Scoped strictly to family members
       allow read: if isAuthenticated() && (
         isFamilyMember(resource.data.familyId) || 
         isFamilyMember(resource.data.FamilyID)
       );
 
-      // Chores must belong to user's family
       allow create: if isAuthenticated() && (
         isFamilyMember(request.resource.data.familyId) ||
         isFamilyMember(request.resource.data.FamilyID)
       );
 
-      // Members can toggle progress status; Admins can verify & award points
       allow update: if isAuthenticated() && (
         isFamilyMember(resource.data.familyId) ||
         isFamilyMember(resource.data.FamilyID)
       );
 
-      // Only household admins can delete chores
       allow delete: if isAuthenticated() && (
         isFamilyAdmin(resource.data.familyId) ||
         isFamilyAdmin(resource.data.FamilyID)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // HEALTH RECORDS (healthRecords)
+    // -------------------------------------------------------------------------
+    match /healthRecords/{recordId} {
+      allow read, write: if isAuthenticated() && (
+        isFamilyMember(resource.data.familyId) ||
+        isFamilyMember(resource.data.FamilyID) ||
+        isFamilyMember(request.resource.data.familyId) ||
+        isFamilyMember(request.resource.data.FamilyID)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // DATABASE BACKUPS (databaseBackups)
+    // -------------------------------------------------------------------------
+    match /databaseBackups/{backupId} {
+      allow read, write: if isAuthenticated() && (
+        isFamilyAdmin(resource.data.familyId) ||
+        isFamilyAdmin(request.resource.data.familyId)
       );
     }
 
@@ -161,4 +181,3 @@ service cloud.firestore {
     }
   }
 }
-
