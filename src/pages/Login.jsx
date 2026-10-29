@@ -24,8 +24,8 @@ import AuthLayout from '../components/AuthLayout';
 import FormInput from '../components/FormInput';
 import { useToast } from '../context/ToastContext';
 
-// RFC 5322 compliant email regex
-const RFC_EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+// Enforce standard RFC-compliant email formatting with minimum 3-character username requirement
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]{3,}@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 export default function Login() {
   const navigate = useNavigate();
@@ -49,11 +49,11 @@ export default function Login() {
     const trimmedEmail = email.trim();
 
     if (!trimmedEmail || !password) {
-      setError('Please provide both your email address and password.');
+      setError('Please provide both your registered email address and password.');
       return false;
     }
-    if (!RFC_EMAIL_REGEX.test(trimmedEmail)) {
-      setError('Please enter a valid email address (e.g., user@domain.com).');
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError('Please enter a valid email address with at least 3 characters before the @ (e.g. user@family.com). Incomplete emails like a@gmail.com are disallowed.');
       return false;
     }
     if (password.length < 6) {
@@ -89,6 +89,7 @@ export default function Login() {
           points: 0,
           completedChoresCount: 0,
           streak: 0,
+          privacyConsent: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -120,9 +121,9 @@ export default function Login() {
       if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') {
         msg = 'Invalid email or password. Please verify your credentials or create an account.';
       } else if (err.code === 'auth/too-many-requests') {
-        msg = 'Access temporarily restricted due to many failed attempts. Try again later or reset your password.';
+        msg = 'Access temporarily restricted due to multiple failed attempts. Try again later or reset your password.';
       } else if (err.code === 'auth/invalid-email') {
-        msg = 'Please enter a valid email address format.';
+        msg = 'Please enter a valid RFC-compliant email address format.';
       }
       setError(msg);
       showError(msg);
@@ -168,8 +169,8 @@ export default function Login() {
     setResetSuccessMessage('');
 
     const targetEmail = resetEmail.trim();
-    if (!targetEmail || !RFC_EMAIL_REGEX.test(targetEmail)) {
-      setResetErrorMessage('Please enter a valid email address to receive password reset instructions.');
+    if (!targetEmail || !EMAIL_REGEX.test(targetEmail)) {
+      setResetErrorMessage('Please enter a valid email address (at least 3 characters before @) to receive password reset instructions.');
       return;
     }
 
@@ -197,7 +198,7 @@ export default function Login() {
   return (
     <AuthLayout
       title="Welcome Back"
-      subtitle="Sign in to sync with your household dashboard and family updates."
+      subtitle="Sign in to sync with your household dashboard, chores, and family updates."
       badge="Household Portal"
     >
       {error && (
@@ -206,17 +207,17 @@ export default function Login() {
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            padding: '10px 14px',
+            padding: '12px 14px',
             backgroundColor: '#FFEBEE',
             color: '#D32F2F',
-            borderRadius: '10px',
+            borderRadius: '12px',
             fontSize: '13px',
-            fontWeight: 500,
+            fontWeight: 600,
             marginBottom: '1rem',
             border: '1px solid #FFCDD2',
           }}
         >
-          <AlertCircle size={16} />
+          <AlertCircle size={18} style={{ flexShrink: 0 }} />
           <span>{error}</span>
         </div>
       )}
@@ -287,7 +288,7 @@ export default function Login() {
 
       <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column' }}>
         <FormInput
-          label="Email Address"
+          label="Email Address *"
           type="email"
           icon={Mail}
           value={email}
@@ -295,7 +296,7 @@ export default function Login() {
             setEmail(e.target.value);
             if (error) setError('');
           }}
-          placeholder="e.g. alex@family.com"
+          placeholder="e.g. sarah.jenkins@family.com"
           autoComplete="email"
           required
           disabled={loading || googleLoading}
@@ -303,7 +304,7 @@ export default function Login() {
 
         <div>
           <FormInput
-            label="Password"
+            label="Password *"
             type={showPassword ? 'text' : 'password'}
             icon={Lock}
             value={password}
@@ -524,7 +525,7 @@ export default function Login() {
                       setResetEmail(e.target.value);
                       if (resetErrorMessage) setResetErrorMessage('');
                     }}
-                    placeholder="e.g. alex@family.com"
+                    placeholder="e.g. sarah.jenkins@family.com"
                     autoComplete="email"
                     required
                     disabled={resetLoading}

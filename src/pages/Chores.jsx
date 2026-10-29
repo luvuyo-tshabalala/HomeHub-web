@@ -14,7 +14,8 @@ import {
   CheckCheck,
   Gift,
   Coins,
-  CalendarCheck
+  CalendarCheck,
+  Lock as LockIcon
 } from 'lucide-react';
 import { 
   collection, 
@@ -32,6 +33,7 @@ import { db, auth } from '../firebase/firebaseConfig';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { triggerChoreCelebration } from '../utils/celebration';
+import './Chores.css';
 
 export default function Chores() {
   const { currentUser, userProfile, refreshProfile } = useAuth();
@@ -46,6 +48,7 @@ export default function Chores() {
   const [isRedeemModalOpen, setIsRedeemModalOpen] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [recentRedemptions, setRecentRedemptions] = useState([]);
+  const [lockedTooltipChoreId, setLockedTooltipChoreId] = useState(null);
 
   // New Chore Form State (Admin Only)
   const [title, setTitle] = useState('');
@@ -61,7 +64,7 @@ export default function Chores() {
   // Available points
   const userRewardPoints = Number(userProfile?.rewardPoints ?? userProfile?.points ?? 0);
 
-  // Keyboard accessibility: Escape key closes modal
+  // Keyboard accessibility: Escape key closes modals
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
@@ -159,15 +162,17 @@ export default function Chores() {
     return () => unsubscribe();
   }, [activeFamilyId]);
 
-  // Handle status transitions: Pending -> In Progress -> Completed -> Pending
+  // Anti-Duplication Chore Completion Handler
   const handleStatusToggle = async (chore) => {
-    const statusFlow = {
-      Pending: 'In Progress',
-      'In Progress': 'Completed',
-      Completed: 'Pending',
-    };
+    // 1. Anti-Duplication Lock: if already Completed, permanently prevent unticking or re-ticking
+    if (chore.status === 'Completed') {
+      setLockedTooltipChoreId(chore.id);
+      showWarning('Task already verified and completed.');
+      setTimeout(() => setLockedTooltipChoreId(null), 3000);
+      return;
+    }
 
-    const nextStatus = statusFlow[chore.status] || 'Pending';
+    const nextStatus = chore.status === 'Pending' ? 'In Progress' : 'Completed';
     const choreRef = doc(db, 'chores', chore.id);
     const user = auth.currentUser;
 
@@ -175,14 +180,17 @@ export default function Chores() {
       if (nextStatus === 'Completed') {
         const pointsToAdd = Number(chore.points) || 10;
 
+        // Atomically set chore to Completed with timestamp
         await updateDoc(choreRef, {
           status: 'Completed',
           completedBy: user?.uid || '',
           completedByName: userProfile?.fullName || user?.displayName || 'Household Member',
           completedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
+          isLocked: true,
         });
 
+        // Atomically credit points to user document exactly once
         if (user) {
           const userDocRef = doc(db, 'users', user.uid);
           await updateDoc(userDocRef, {
@@ -209,9 +217,16 @@ export default function Chores() {
     }
   };
 
-  // Direct status select
+  // Direct status select with anti-duplication lock
   const handleSelectStatus = async (chore, newStatus) => {
     if (chore.status === newStatus) return;
+
+    // Disallow altering already completed chore
+    if (chore.status === 'Completed') {
+      showWarning('Task already verified and completed.');
+      return;
+    }
+
     const choreRef = doc(db, 'chores', chore.id);
     const user = auth.currentUser;
 
@@ -225,6 +240,7 @@ export default function Chores() {
           completedByName: userProfile?.fullName || user?.displayName || 'Household Member',
           completedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
+          isLocked: true,
         });
 
         if (user) {
@@ -274,6 +290,7 @@ export default function Chores() {
         points: Number(points) || 10,
         dueDate: dueDate || '',
         status: 'Pending',
+        isLocked: false,
         createdBy: currentUser?.uid || auth.currentUser?.uid || '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -315,7 +332,7 @@ export default function Chores() {
     }
   };
 
-  // Gamified Reward Points Redemption Handler (Requirement 8)
+  // Gamified Reward Points Redemption Handler
   const handleRedeemPoints = async (e) => {
     e.preventDefault();
 
@@ -363,6 +380,7 @@ export default function Chores() {
         userId: user.uid,
         userName: userProfile?.fullName || user.displayName || 'Household Member',
         familyId: activeFamilyId,
+        FamilyID: activeFamilyId,
         type: redemptionType,
         title: redemptionTitle,
         pointsDeducted: requiredPoints,
@@ -415,7 +433,7 @@ export default function Chores() {
           </div>
           <h1 style={styles.title}>Chore Delegation & Rewards</h1>
           <p style={styles.subtitle}>
-            Members and parents can view and update task progress. Earn reward points on completion!
+            Members and parents can view and update task progress. Earn reward points upon verified completion!
           </p>
         </div>
 
@@ -554,6 +572,7 @@ export default function Chores() {
           filteredChores.map((chore) => {
             const isCompleted = chore.status === 'Completed';
             const isInProgress = chore.status === 'In Progress';
+            const isTooltipActive = lockedTooltipChoreId === chore.id;
 
             return (
               <motion.div 
@@ -563,32 +582,93 @@ export default function Chores() {
                 transition={{ duration: 0.15 }}
               >
                 <div style={styles.choreLeft}>
-                  {/* Status Toggle Icon */}
-                  <motion.button 
-                    whileTap={{ scale: 0.88 }}
-                    onClick={() => handleStatusToggle(chore)}
-                    style={styles.iconToggleButton}
-                    title="Click to cycle status: Pending -> In Progress -> Completed"
-                    aria-label={`Update status for ${chore.title}`}
-                    className="touch-target"
-                  >
-                    {isCompleted ? (
-                      <CheckCircle2 size={24} color="var(--color-primary, #2E7D32)" />
-                    ) : isInProgress ? (
-                      <Clock size={24} color="var(--color-accent, #FB8C00)" />
-                    ) : (
-                      <Circle size={24} color="var(--text-secondary, #94A3B8)" />
-                    )}
-                  </motion.button>
+                  {/* Status Toggle Button / Anti-Duplication Locked Checkbox */}
+                  <div style={{ position: 'relative' }}>
+                    <motion.button 
+                      whileTap={{ scale: isCompleted ? 1 : 0.88 }}
+                      onClick={() => handleStatusToggle(chore)}
+                      style={{
+                        ...styles.iconToggleButton,
+                        cursor: isCompleted ? 'not-allowed' : 'pointer',
+                        opacity: isCompleted ? 0.9 : 1,
+                      }}
+                      title={isCompleted ? 'Task already verified and completed.' : 'Click to cycle task status'}
+                      aria-label={isCompleted ? 'Task already verified and completed.' : `Update status for ${chore.title}`}
+                      className="touch-target"
+                    >
+                      {isCompleted ? (
+                        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <CheckCircle2 size={24} color="var(--color-primary, #2E7D32)" />
+                        </div>
+                      ) : isInProgress ? (
+                        <Clock size={24} color="var(--color-accent, #FB8C00)" />
+                      ) : (
+                        <Circle size={24} color="var(--text-secondary, #94A3B8)" />
+                      )}
+                    </motion.button>
+
+                    {/* Interactive Tooltip Banner on completed task click */}
+                    <AnimatePresence>
+                      {isTooltipActive && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 5 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 5 }}
+                          style={{
+                            position: 'absolute',
+                            top: '-36px',
+                            left: '0',
+                            backgroundColor: '#212121',
+                            color: '#FFFFFF',
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: 600,
+                            whiteSpace: 'nowrap',
+                            zIndex: 100,
+                            boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                        >
+                          <LockIcon size={11} color="#FB8C00" />
+                          <span>Task already verified and completed.</span>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
 
                   <div>
-                    <h3 style={{
-                      ...styles.choreTaskTitle,
-                      textDecoration: isCompleted ? 'line-through' : 'none',
-                      color: isCompleted ? 'var(--text-secondary, #757575)' : 'var(--text-primary, #212121)'
-                    }}>
-                      {chore.title}
-                    </h3>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <h3 style={{
+                        ...styles.choreTaskTitle,
+                        textDecoration: isCompleted ? 'line-through' : 'none',
+                        color: isCompleted ? 'var(--text-secondary, #757575)' : 'var(--text-primary, #212121)'
+                      }}>
+                        {chore.title}
+                      </h3>
+                      {isCompleted && (
+                        <span
+                          title="Task already verified and completed."
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '3px',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: '6px',
+                            backgroundColor: 'rgba(46, 125, 50, 0.12)',
+                            color: 'var(--color-primary, #2E7D32)',
+                          }}
+                        >
+                          <LockIcon size={10} />
+                          Verified
+                        </span>
+                      )}
+                    </div>
+
                     <div style={styles.choreMetaRow}>
                       <span style={styles.metaItem}>
                         <User size={13} style={{ marginRight: 4 }} />
@@ -600,21 +680,30 @@ export default function Chores() {
                           Due: {chore.dueDate}
                         </span>
                       )}
+                      {chore.completedByName && isCompleted && (
+                        <span style={{ ...styles.metaItem, color: 'var(--color-primary, #2E7D32)', fontWeight: 600 }}>
+                          • Finished by {chore.completedByName}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
                 <div style={styles.choreRight}>
-                  {/* Status Selection Dropdown */}
+                  {/* Status Selection Dropdown (Disabled if completed to prevent point duplication) */}
                   <select
                     value={chore.status || 'Pending'}
+                    disabled={isCompleted}
                     onChange={(e) => handleSelectStatus(chore, e.target.value)}
                     style={{
                       ...styles.statusSelect,
                       backgroundColor: isCompleted ? 'rgba(46, 125, 50, 0.12)' : isInProgress ? 'rgba(251, 140, 0, 0.12)' : 'var(--bg-surface-subtle, #FAFAFA)',
                       color: isCompleted ? 'var(--color-primary, #2E7D32)' : isInProgress ? 'var(--color-accent, #FB8C00)' : 'var(--text-secondary, #757575)',
                       borderColor: isCompleted ? 'rgba(46, 125, 50, 0.3)' : isInProgress ? 'rgba(251, 140, 0, 0.3)' : 'var(--border-color, #E2E8F0)',
+                      cursor: isCompleted ? 'not-allowed' : 'pointer',
+                      opacity: isCompleted ? 0.85 : 1,
                     }}
+                    title={isCompleted ? 'Task already verified and completed.' : 'Change status'}
                     aria-label="Change status"
                   >
                     <option value="Pending">Pending</option>
@@ -646,7 +735,7 @@ export default function Chores() {
         )}
       </div>
 
-      {/* Gamified Reward Points Redemption Modal (Requirement 8) */}
+      {/* Gamified Reward Points Redemption Modal */}
       <AnimatePresence>
         {isRedeemModalOpen && (
           <div style={styles.modalOverlay} onClick={() => setIsRedeemModalOpen(false)}>
@@ -1119,7 +1208,6 @@ const styles = {
     fontSize: '12px',
     fontWeight: 600,
     border: '1px solid',
-    cursor: 'pointer',
   },
   pointsBadge: {
     display: 'inline-flex',

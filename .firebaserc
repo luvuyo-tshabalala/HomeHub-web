@@ -1,5 +1,7 @@
 {
   "projects": {
     "default": "homehub-88bb9"
-  }
+  },
+  "targets": {},
+  "etags": {}
 }

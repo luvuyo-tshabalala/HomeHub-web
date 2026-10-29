@@ -8,8 +8,7 @@ import {
   writeBatch, 
   doc, 
   updateDoc, 
-  serverTimestamp, 
-  arrayUnion 
+  serverTimestamp 
 } from 'firebase/firestore';
 import { db } from '../firebase/firebaseConfig';
 import { useAuth } from '../context/AuthContext';
@@ -18,14 +17,14 @@ import {
   UserCheck, 
   UserX, 
   UserPlus, 
-  Mail 
+  Mail
 } from 'lucide-react';
 
 export default function PendingJoinRequests({ familyId: propFamilyId }) {
   const { userProfile, currentUser } = useAuth();
   const { showSuccess, showError } = useToast();
 
-  const familyId = propFamilyId || userProfile?.familyId || userProfile?.FamilyID;
+  const targetFamilyId = propFamilyId || userProfile?.familyId || userProfile?.FamilyID;
   const isAdmin = userProfile?.role === 'Admin' || userProfile?.role === 'Parent';
 
   const [requests, setRequests] = useState([]);
@@ -33,11 +32,11 @@ export default function PendingJoinRequests({ familyId: propFamilyId }) {
 
   // Real-time listener for pending household join requests
   useEffect(() => {
-    if (!familyId || !isAdmin) return;
+    if (!targetFamilyId || !isAdmin) return;
 
     const q = query(
       collection(db, 'joinRequests'),
-      where('familyId', '==', familyId),
+      where('familyId', '==', targetFamilyId),
       where('status', '==', 'pending')
     );
 
@@ -53,47 +52,50 @@ export default function PendingJoinRequests({ familyId: propFamilyId }) {
     );
 
     return () => unsubscribe();
-  }, [familyId, isAdmin]);
+  }, [targetFamilyId, isAdmin]);
 
   if (!isAdmin || requests.length === 0) {
     return null;
   }
 
-  // Handle Approve Member with Firestore writeBatch
+  // Handle Approve Member with atomic writeBatch
   const handleApprove = async (request) => {
+    if (!targetFamilyId) {
+      showError('Household ID is missing or invalid. Cannot approve request.');
+      return;
+    }
+
+    const applicantUid = request.userId;
+    if (!applicantUid) {
+      showError('Applicant UID missing from join request.');
+      return;
+    }
+
     setProcessingId(request.id);
     try {
       const batch = writeBatch(db);
 
-      // 1. Mark joinRequest as approved
+      // 1. joinRequests/{requestId} updates to { status: 'approved', approvedAt: serverTimestamp() }
       const requestRef = doc(db, 'joinRequests', request.id);
       batch.update(requestRef, {
         status: 'approved',
-        reviewedBy: currentUser?.uid || 'admin',
-        reviewedAt: serverTimestamp(),
+        approvedAt: serverTimestamp(),
       });
 
-      // 2. Bind applicant user profile to the household
-      const userRef = doc(db, 'users', request.userId);
+      // 2. users/{applicantUid} updates to { familyId: targetFamilyId, FamilyID: targetFamilyId, role: 'Member', updatedAt: serverTimestamp() }
+      const userRef = doc(db, 'users', applicantUid);
       batch.update(userRef, {
-        familyId: familyId,
-        FamilyID: familyId,
-        role: request.requestedRole || 'Member',
-        updatedAt: serverTimestamp(),
-      });
-
-      // 3. Add to FamilyAccount active members array
-      const familyRef = doc(db, 'FamilyAccount', familyId);
-      batch.update(familyRef, {
-        members: arrayUnion(request.userId),
+        familyId: targetFamilyId,
+        FamilyID: targetFamilyId,
+        role: 'Member',
         updatedAt: serverTimestamp(),
       });
 
       await batch.commit();
-      showSuccess(`Approved ${request.fullName || 'Member'} into household! 🎉`);
+      showSuccess(`Approved ${request.fullName || 'Member'} into household ${targetFamilyId}! 🎉`);
     } catch (err) {
-      console.error('Approval failed:', err);
-      showError('Failed to approve member: ' + (err.message || 'Firestore error'));
+      console.error('Approval batch failed:', err);
+      showError('Failed to approve member: ' + (err.message || 'Permission denied'));
     } finally {
       setProcessingId(null);
     }
@@ -107,7 +109,7 @@ export default function PendingJoinRequests({ familyId: propFamilyId }) {
       await updateDoc(requestRef, {
         status: 'rejected',
         reviewedBy: currentUser?.uid || 'admin',
-        reviewedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
 
       showSuccess(`Declined request from ${request.fullName || 'Applicant'}.`);
@@ -153,7 +155,7 @@ export default function PendingJoinRequests({ familyId: propFamilyId }) {
               Pending Household Join Requests
             </h3>
             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-              Review and approve prospective family members requesting access to this household.
+              Review and approve prospective family members requesting access to household <strong>{targetFamilyId}</strong>.
             </p>
           </div>
         </div>
@@ -168,7 +170,7 @@ export default function PendingJoinRequests({ familyId: propFamilyId }) {
             borderRadius: '20px',
           }}
         >
-          {requests.length} {requests.length === 1 ? 'Pending' : 'Pending'}
+          {requests.length} Pending
         </span>
       </div>
 
@@ -258,7 +260,7 @@ export default function PendingJoinRequests({ familyId: propFamilyId }) {
                     }}
                   >
                     <UserCheck size={16} />
-                    <span>{isProcessing ? 'Processing...' : 'Approve Member'}</span>
+                    <span>{isProcessing ? 'Approving...' : 'Approve Member'}</span>
                   </button>
 
                   <button
@@ -293,4 +295,3 @@ export default function PendingJoinRequests({ familyId: propFamilyId }) {
     </section>
   );
 }
-

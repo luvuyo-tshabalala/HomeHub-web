@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { createUserWithEmailAndPassword } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../firebase/firebaseConfig';
@@ -11,14 +11,22 @@ import {
   Eye, 
   EyeOff, 
   UserPlus, 
-  AlertCircle 
+  AlertCircle,
+  CheckCircle2,
+  XCircle
 } from 'lucide-react';
 import AuthLayout from '../components/AuthLayout';
 import FormInput from '../components/FormInput';
 import { useToast } from '../context/ToastContext';
 
-// RFC 5322 compliant email regex
-const RFC_EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+// Enforce standard RFC-compliant email formatting with minimum 3-character username requirement
+const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]{3,}@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+// Require minimum 2 words (first name + last name) and at least 4 alphabetical characters
+const FULL_NAME_REGEX = /^[a-zA-Z]{2,}(?:\s[a-zA-Z]{2,})+$/;
+
+// Minimum 8 characters, containing uppercase, lowercase, numeric digit, and special character
+const PASSWORD_COMPLEXITY_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*])/;
 
 export default function Register() {
   const navigate = useNavigate();
@@ -36,68 +44,91 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
 
   // Dynamic Password Strength Evaluation
+  const passwordCriteria = useMemo(() => {
+    return {
+      minLength: password.length >= 8,
+      hasLower: /[a-z]/.test(password),
+      hasUpper: /[A-Z]/.test(password),
+      hasNumber: /\d/.test(password),
+      hasSpecial: /[!@#$%^&*]/.test(password),
+    };
+  }, [password]);
+
   const passwordStrength = useMemo(() => {
-    if (!password) return { score: 0, label: 'None', color: '#E0E0E0' };
+    if (!password) return { score: 0, label: 'Enter Password', color: '#E0E0E0' };
 
     let score = 0;
-    const hasLowercase = /[a-z]/.test(password);
-    const hasUppercase = /[A-Z]/.test(password);
-    const hasNumber = /[0-9]/.test(password);
-    const hasSpecial = /[^A-Za-z0-9]/.test(password);
-
-    if (password.length >= 8) score += 1;
-    if (hasLowercase && hasUppercase) score += 1;
-    if (hasNumber) score += 1;
-    if (hasSpecial) score += 1;
+    if (passwordCriteria.minLength) score += 20;
+    if (passwordCriteria.hasLower) score += 20;
+    if (passwordCriteria.hasUpper) score += 20;
+    if (passwordCriteria.hasNumber) score += 20;
+    if (passwordCriteria.hasSpecial) score += 20;
 
     switch (score) {
-      case 1:
-        return { score: 25, label: 'Weak', color: '#EF4444' };
-      case 2:
-        return { score: 50, label: 'Fair', color: '#FB8C00' };
-      case 3:
-        return { score: 75, label: 'Good', color: '#F59E0B' };
-      case 4:
-        return { score: 100, label: 'Strong', color: '#2E7D32' };
+      case 20:
+      case 40:
+        return { score, label: 'Weak', color: '#EF4444' };
+      case 60:
+        return { score, label: 'Fair (Add Special/Digit)', color: '#FB8C00' };
+      case 80:
+        return { score, label: 'Good (Missing 1 requirement)', color: '#F59E0B' };
+      case 100:
+        return { score, label: 'Strong & Compliant', color: '#2E7D32' };
       default:
-        return { score: 15, label: 'Very Weak', color: '#EF4444' };
+        return { score: 10, label: 'Very Weak', color: '#EF4444' };
     }
-  }, [password]);
+  }, [password, passwordCriteria]);
+
+  // Immediate Password Parity Check
+  const passwordsMatch = useMemo(() => {
+    if (!confirmPassword) return null;
+    return password === confirmPassword;
+  }, [password, confirmPassword]);
 
   const validateForm = () => {
     const trimmedName = fullName.trim();
     const trimmedEmail = email.trim();
-    const hasMixedLetters = /[a-z]/.test(password) && /[A-Z]/.test(password);
-    const hasNumbers = /[0-9]/.test(password);
 
     if (!trimmedName || !trimmedEmail || !password || !confirmPassword) {
-      setError('All fields are required. Please fill in every input.');
+      setError('All fields are mandatory. Please fill in every required input.');
       return false;
     }
-    if (trimmedName.length < 2) {
-      setError('Please provide your full legal name (at least 2 characters).');
+
+    // 1. Full Name Validation
+    if (!FULL_NAME_REGEX.test(trimmedName)) {
+      setError('Please provide your full legal name (minimum 2 words: first and last name, at least 4 letters).');
       return false;
     }
-    if (!RFC_EMAIL_REGEX.test(trimmedEmail)) {
-      setError('Please provide a valid email address format.');
+
+    // 2. Strict Email Validation
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      setError('Invalid email address. Username must be at least 3 characters before @ (e.g. user@family.com; test emails like a@gmail.com are rejected).');
       return false;
     }
-    if (password.length < 6) {
-      setError('Password must contain at least 6 characters.');
+
+    // 3. Password Strength (>= 8 chars, uppercase, lowercase, digit, special char)
+    if (password.length < 8) {
+      setError('Password must contain at least 8 characters.');
       return false;
     }
-    if (!hasMixedLetters || !hasNumbers) {
-      setError('Password must contain both uppercase and lowercase letters and at least one number.');
+
+    if (!PASSWORD_COMPLEXITY_REGEX.test(password)) {
+      setError('Password must include at least one uppercase letter, one lowercase letter, one number, and one special character (!@#$%^&*).');
       return false;
     }
+
+    // 4. Password Parity
     if (password !== confirmPassword) {
-      setError('Passwords do not match. Please verify.');
+      setError('Passwords do not match. Please re-enter your password to ensure parity.');
       return false;
     }
+
+    // 5. Legal Terms & Privacy Consent
     if (!agreedToTerms) {
-      setError('You must accept the household data privacy policy to continue.');
+      setError('You must accept the Terms of Use and Household Data Privacy policy to proceed.');
       return false;
     }
+
     return true;
   };
 
@@ -108,10 +139,13 @@ export default function Register() {
     if (!validateForm()) return;
 
     setLoading(true);
+    const trimmedEmail = email.trim();
+    const trimmedName = fullName.trim();
+
     try {
       const userCredential = await createUserWithEmailAndPassword(
         auth,
-        email.trim(),
+        trimmedEmail,
         password
       );
       const user = userCredential.user;
@@ -120,7 +154,7 @@ export default function Register() {
       // is initialized with role: 'Member' and familyId: null.
       await setDoc(doc(db, 'users', user.uid), {
         userId: user.uid,
-        fullName: fullName.trim(),
+        fullName: trimmedName,
         email: user.email,
         role: 'Member',
         familyId: null,
@@ -135,16 +169,15 @@ export default function Register() {
       });
 
       showSuccess('Account created! Proceeding to household onboarding 🎉');
-      // Mandatory Join Gateway: immediately redirect to /join-family
       navigate('/join-family');
     } catch (err) {
-      let msg = 'Registration failed. Please try again.';
+      let msg = 'Registration failed. Please check your credentials and try again.';
       if (err.code === 'auth/email-already-in-use') {
         msg = 'This email is already registered. Please sign in instead.';
       } else if (err.code === 'auth/invalid-email') {
         msg = 'The email address format is invalid.';
       } else if (err.code === 'auth/weak-password') {
-        msg = 'The password is too weak. Please use a stronger combination.';
+        msg = 'The password is too weak. Please use an 8+ character password with letters, digits, and special characters.';
       } else if (err.message) {
         msg = err.message;
       }
@@ -158,33 +191,35 @@ export default function Register() {
   return (
     <AuthLayout
       title="Create Account"
-      subtitle="Join HomeHub to delegate chores, share budgets, and keep family in sync."
-      badge="Onboarding"
+      subtitle="Join HomeHub to coordinate chores, track domestic budgets, and sync family live location."
+      badge="Household Onboarding"
     >
+      {/* Top Level Error Alert */}
       {error && (
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            padding: '10px 14px',
+            padding: '12px 14px',
             backgroundColor: '#FFEBEE',
             color: '#D32F2F',
-            borderRadius: '10px',
+            borderRadius: '12px',
             fontSize: '13px',
-            fontWeight: 500,
+            fontWeight: 600,
             marginBottom: '1rem',
             border: '1px solid #FFCDD2',
           }}
         >
-          <AlertCircle size={16} />
+          <AlertCircle size={18} style={{ flexShrink: 0 }} />
           <span>{error}</span>
         </div>
       )}
 
       <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column' }}>
+        {/* Full Legal Name */}
         <FormInput
-          label="Full Legal Name"
+          label="Full Legal Name (First & Last Name) *"
           icon={User}
           value={fullName}
           onChange={(e) => {
@@ -197,8 +232,9 @@ export default function Register() {
           disabled={loading}
         />
 
+        {/* Strict Email Address */}
         <FormInput
-          label="Email Address"
+          label="Email Address *"
           type="email"
           icon={Mail}
           value={email}
@@ -206,14 +242,15 @@ export default function Register() {
             setEmail(e.target.value);
             if (error) setError('');
           }}
-          placeholder="name@family.com"
+          placeholder="e.g. sarah.jenkins@family.com"
           autoComplete="email"
           required
           disabled={loading}
         />
 
+        {/* Password Input */}
         <FormInput
-          label="Password"
+          label="Password (Min 8 chars, uppercase, lowercase, digit & symbol) *"
           type={showPassword ? 'text' : 'password'}
           icon={Lock}
           value={password}
@@ -221,7 +258,7 @@ export default function Register() {
             setPassword(e.target.value);
             if (error) setError('');
           }}
-          placeholder="At least 6 chars, uppercase & number"
+          placeholder="At least 8 chars with mixed case, digit & special"
           autoComplete="new-password"
           required
           disabled={loading}
@@ -246,24 +283,41 @@ export default function Register() {
 
         {/* Dynamic Password Strength Visualizer */}
         {password && (
-          <div style={{ marginBottom: '14px', marginTop: '-6px' }}>
+          <div style={{ marginBottom: '16px', marginTop: '-6px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', fontWeight: 600, marginBottom: '4px' }}>
-              <span style={{ color: 'var(--text-secondary, #757575)' }}>Strength</span>
-              <span style={{ color: passwordStrength.color }}>{passwordStrength.label}</span>
+              <span style={{ color: 'var(--text-secondary, #757575)' }}>Security Strength</span>
+              <span style={{ color: passwordStrength.color, fontWeight: 700 }}>{passwordStrength.label}</span>
             </div>
-            <div style={{ height: '4px', backgroundColor: 'var(--border-color, #E2E8F0)', borderRadius: '2px', overflow: 'hidden' }}>
+            <div style={{ height: '5px', backgroundColor: 'var(--border-color, #E2E8F0)', borderRadius: '3px', overflow: 'hidden' }}>
               <motion.div
                 initial={{ width: 0 }}
                 animate={{ width: `${passwordStrength.score}%`, backgroundColor: passwordStrength.color }}
                 transition={{ duration: 0.25 }}
-                style={{ height: '100%', borderRadius: '2px' }}
+                style={{ height: '100%', borderRadius: '3px' }}
               />
+            </div>
+
+            {/* Checklist of requirements */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', marginTop: '8px', fontSize: '11px' }}>
+              <span style={{ color: passwordCriteria.minLength ? '#2E7D32' : '#757575', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                {passwordCriteria.minLength ? '✓' : '○'} 8+ characters
+              </span>
+              <span style={{ color: passwordCriteria.hasUpper && passwordCriteria.hasLower ? '#2E7D32' : '#757575', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                {passwordCriteria.hasUpper && passwordCriteria.hasLower ? '✓' : '○'} Upper & lowercase
+              </span>
+              <span style={{ color: passwordCriteria.hasNumber ? '#2E7D32' : '#757575', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                {passwordCriteria.hasNumber ? '✓' : '○'} Numeric digit (0-9)
+              </span>
+              <span style={{ color: passwordCriteria.hasSpecial ? '#2E7D32' : '#757575', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                {passwordCriteria.hasSpecial ? '✓' : '○'} Special char (!@#$%^&*)
+              </span>
             </div>
           </div>
         )}
 
+        {/* Confirm Password Input */}
         <FormInput
-          label="Confirm Password"
+          label="Confirm Password *"
           type={showConfirmPassword ? 'text' : 'password'}
           icon={Lock}
           value={confirmPassword}
@@ -271,7 +325,7 @@ export default function Register() {
             setConfirmPassword(e.target.value);
             if (error) setError('');
           }}
-          placeholder="Re-enter password"
+          placeholder="Re-enter identical password"
           autoComplete="new-password"
           required
           disabled={loading}
@@ -294,7 +348,45 @@ export default function Register() {
           }
         />
 
-        {/* Privacy Consent Checkbox */}
+        {/* Immediate Inline Password Parity Validation Banner */}
+        <AnimatePresence>
+          {confirmPassword.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2 }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                fontSize: '12px',
+                fontWeight: 600,
+                marginTop: '-8px',
+                marginBottom: '16px',
+                backgroundColor: passwordsMatch ? 'rgba(46, 125, 50, 0.1)' : '#FFEBEE',
+                color: passwordsMatch ? '#2E7D32' : '#D32F2F',
+                border: passwordsMatch ? '1px solid rgba(46, 125, 50, 0.3)' : '1px solid #FFCDD2',
+              }}
+            >
+              {passwordsMatch ? (
+                <>
+                  <CheckCircle2 size={16} />
+                  <span>Passwords match! Ready to proceed.</span>
+                </>
+              ) : (
+                <>
+                  <XCircle size={16} />
+                  <span>Passwords do not match. Please ensure both fields are identical.</span>
+                </>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Privacy Consent Checkbox with Links */}
         <label
           style={{
             display: 'flex',
@@ -304,7 +396,7 @@ export default function Register() {
             color: 'var(--text-secondary, #757575)',
             marginBottom: '18px',
             cursor: 'pointer',
-            lineHeight: 1.4,
+            lineHeight: 1.45,
           }}
         >
           <input
@@ -314,13 +406,26 @@ export default function Register() {
             style={{ width: '16px', height: '16px', accentColor: 'var(--color-primary, #2E7D32)', marginTop: '2px' }}
           />
           <span>
-            I agree to the Household Data Privacy policy, isolated family data partitioning, and end-user terms.
+            I have read and agree to the{' '}
+            <Link to="/terms-and-privacy" target="_blank" style={{ color: 'var(--color-primary, #2E7D32)', fontWeight: 600 }}>
+              Terms of Use
+            </Link>
+            ,{' '}
+            <Link to="/terms-and-privacy" target="_blank" style={{ color: 'var(--color-primary, #2E7D32)', fontWeight: 600 }}>
+              Household Privacy Policy
+            </Link>
+            , and{' '}
+            <Link to="/compliance" target="_blank" style={{ color: 'var(--color-primary, #2E7D32)', fontWeight: 600 }}>
+              POPIA/GDPR Compliance Rights
+            </Link>
+            .
           </span>
         </label>
 
+        {/* Submit Button */}
         <motion.button
           type="submit"
-          disabled={loading}
+          disabled={loading || (confirmPassword.length > 0 && !passwordsMatch)}
           whileHover={{ scale: 1.01 }}
           whileTap={{ scale: 0.98 }}
           transition={{ type: 'spring', stiffness: 400, damping: 25 }}
@@ -338,6 +443,7 @@ export default function Register() {
             justifyContent: 'center',
             gap: '8px',
             boxShadow: '0 4px 14px rgba(46, 125, 50, 0.3)',
+            opacity: (confirmPassword.length > 0 && !passwordsMatch) ? 0.6 : 1,
           }}
         >
           <UserPlus size={18} />

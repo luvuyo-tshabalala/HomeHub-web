@@ -1,17 +1,19 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   MapPin,
   Compass,
   Shield,
   Home,
-  GraduationCap,
-  Briefcase,
-  Trees,
   ExternalLink,
   Radio,
   AlertCircle,
-  RefreshCw
+  RefreshCw,
+  Plus,
+  Trash2,
+  X,
+  ShieldCheck,
+  Crosshair
 } from 'lucide-react';
 import { 
   collection, 
@@ -21,6 +23,7 @@ import {
   doc, 
   updateDoc, 
   addDoc, 
+  deleteDoc,
   serverTimestamp 
 } from 'firebase/firestore';
 import { db, auth } from '../firebase/firebaseConfig';
@@ -46,7 +49,19 @@ export default function Location() {
   const [focusedMemberId, setFocusedMemberId] = useState(null);
   const [members, setMembers] = useState([]);
 
+  // Dynamic Safe Zones State
+  const [safeZones, setSafeZones] = useState([]);
+  const [isSafeZoneModalOpen, setIsSafeZoneModalOpen] = useState(false);
+  const [newZoneName, setNewZoneName] = useState('');
+  const [newZoneRadius, setNewZoneRadius] = useState(200);
+  const [acquiringZoneLocation, setAcquiringZoneLocation] = useState(false);
+  const [zoneCoordinates, setZoneCoordinates] = useState(null);
+  const [savingZone, setSavingZone] = useState(false);
+  const [deletingZoneId, setDeletingZoneId] = useState(null);
+
   const activeFamilyId = userProfile?.familyId || userProfile?.FamilyID || 'FAM-DEFAULT';
+  const isAdmin = userProfile?.role === 'Admin' || userProfile?.role === 'Parent';
+
   const watchIdRef = useRef(null);
   const lastWriteTimeRef = useRef(0);
 
@@ -99,6 +114,7 @@ export default function Location() {
       // 2. Append to LocationLog collection scoped by familyId
       await addDoc(collection(db, 'LocationLog'), {
         familyId: activeFamilyId,
+        FamilyID: activeFamilyId,
         userId: user.uid,
         userName: userProfile?.fullName || user.displayName || 'Household Member',
         role: userProfile?.role || 'Member',
@@ -218,7 +234,7 @@ export default function Location() {
         });
       });
 
-      // Ensure current user is present even if newly logged in
+      // Ensure current user is present
       const currentAuthUid = auth.currentUser?.uid;
       if (currentAuthUid && !memberMap.has(currentAuthUid)) {
         const curName = userProfile?.fullName || 'You';
@@ -240,7 +256,6 @@ export default function Location() {
       }
 
       const list = Array.from(memberMap.values());
-      // Sort: current user first, then Admins, then Members
       list.sort((a, b) => {
         if (a.isCurrentUser) return -1;
         if (b.isCurrentUser) return 1;
@@ -276,6 +291,40 @@ export default function Location() {
     };
   }, [activeFamilyId, userProfile, myCoords, lastTransmittedAt]);
 
+  // 3. Dynamic Real-time Safe Zones Listener (Live query from collection `safeZones`)
+  useEffect(() => {
+    if (!activeFamilyId) return;
+
+    const zonesRef = collection(db, 'safeZones');
+    const q1 = query(zonesRef, where('familyId', '==', activeFamilyId));
+    const q2 = query(zonesRef, where('FamilyID', '==', activeFamilyId));
+
+    let zMap1 = new Map();
+    let zMap2 = new Map();
+
+    const mergeZones = () => {
+      const merged = new Map([...zMap1, ...zMap2]);
+      const list = Array.from(merged.values());
+      list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+      setSafeZones(list);
+    };
+
+    const unsub1 = onSnapshot(q1, (snap) => {
+      zMap1 = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
+      mergeZones();
+    }, (err) => console.warn('Safe zones query error:', err));
+
+    const unsub2 = onSnapshot(q2, (snap) => {
+      zMap2 = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
+      mergeZones();
+    }, () => {});
+
+    return () => {
+      unsub1();
+      unsub2();
+    };
+  }, [activeFamilyId]);
+
   // Immediate manual check-in button handler
   const handleManualCheckIn = () => {
     if (!navigator.geolocation) {
@@ -303,13 +352,89 @@ export default function Location() {
     );
   };
 
-  // Pre-configured Family Safe Zones
-  const safeZones = [
-    { name: 'Home Hub Base', icon: Home, radius: '250m', status: 'Safe Perimeter' },
-    { name: 'Lincoln Middle School', icon: GraduationCap, radius: '500m', status: 'Safe Zone' },
-    { name: 'Downtown Financial Office', icon: Briefcase, radius: '300m', status: 'Work Zone' },
-    { name: 'Central Park Fields', icon: Trees, radius: '400m', status: 'Recreation' }
-  ];
+  // Open "Create Safe Zone from Current Location" Modal
+  const handleOpenSafeZoneModal = () => {
+    if (!navigator.geolocation) {
+      showError('Geolocation is not supported by your browser.');
+      return;
+    }
+
+    setAcquiringZoneLocation(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setZoneCoordinates({
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        });
+        setAcquiringZoneLocation(false);
+        setNewZoneName('');
+        setNewZoneRadius(200);
+        setIsSafeZoneModalOpen(true);
+      },
+      (err) => {
+        setAcquiringZoneLocation(false);
+        showError('Could not acquire GPS fix for safe zone: ' + err.message);
+      },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
+  };
+
+  // Save New Safe Zone to Firestore collection `safeZones`
+  const handleSaveSafeZone = async (e) => {
+    e.preventDefault();
+    if (!newZoneName.trim() || !zoneCoordinates || !activeFamilyId) {
+      showWarning('Please enter a zone name and verify GPS fix.');
+      return;
+    }
+
+    const currentUid = currentUser?.uid || auth.currentUser?.uid || '';
+    setSavingZone(true);
+
+    try {
+      await addDoc(collection(db, 'safeZones'), {
+        name: newZoneName.trim(),
+        latitude: zoneCoordinates.latitude,
+        longitude: zoneCoordinates.longitude,
+        radius: Number(newZoneRadius) || 200,
+        familyId: activeFamilyId,
+        FamilyID: activeFamilyId,
+        createdBy: currentUid,
+        createdAt: serverTimestamp(),
+      });
+
+      showSuccess(`Safe Zone "${newZoneName.trim()}" established! 🛡️`);
+      setIsSafeZoneModalOpen(false);
+      setNewZoneName('');
+      setZoneCoordinates(null);
+    } catch (err) {
+      console.error('Error saving safe zone:', err);
+      showError('Failed to establish safe zone: ' + err.message);
+    } finally {
+      setSavingZone(false);
+    }
+  };
+
+  // Delete Safe Zone
+  const handleDeleteSafeZone = async (zoneId, zoneName) => {
+    if (!isAdmin) {
+      showError('Only household Admins can delete safe zones.');
+      return;
+    }
+
+    if (!window.confirm(`Delete safe zone "${zoneName}"?`)) return;
+
+    setDeletingZoneId(zoneId);
+    try {
+      await deleteDoc(doc(db, 'safeZones', zoneId));
+      showSuccess(`Safe Zone "${zoneName}" removed.`);
+    } catch (err) {
+      console.error('Error deleting safe zone:', err);
+      showError('Failed to delete safe zone.');
+    } finally {
+      setDeletingZoneId(null);
+    }
+  };
 
   return (
     <div className="location-canvas">
@@ -336,7 +461,7 @@ export default function Location() {
               </div>
               <h1 className="location-heading">Real-Time Household Location</h1>
               <p className="location-subheading">
-                Live GPS synchronization and safe zone monitoring for all household members.
+                Live GPS synchronization and dynamic safe zone perimeter monitoring.
               </p>
             </div>
           </div>
@@ -386,6 +511,31 @@ export default function Location() {
             >
               <RefreshCw size={16} className={checkingIn ? 'animate-spin' : ''} />
               <span>{checkingIn ? 'Acquiring GPS...' : 'Check In Now'}</span>
+            </motion.button>
+
+            {/* Create Safe Zone Button */}
+            <motion.button
+              whileTap={{ scale: 0.95 }}
+              onClick={handleOpenSafeZoneModal}
+              disabled={acquiringZoneLocation}
+              className="touch-target"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '8px 18px',
+                borderRadius: '12px',
+                border: 'none',
+                backgroundColor: 'var(--color-accent, #FB8C00)',
+                color: '#FFFFFF',
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: acquiringZoneLocation ? 'wait' : 'pointer',
+                boxShadow: '0 4px 12px rgba(251, 140, 0, 0.25)',
+              }}
+            >
+              <Crosshair size={16} className={acquiringZoneLocation ? 'animate-spin' : ''} />
+              <span>{acquiringZoneLocation ? 'Locating...' : 'Create Safe Zone from Current Location'}</span>
             </motion.button>
           </div>
         </div>
@@ -662,69 +812,324 @@ export default function Location() {
           </div>
         </div>
 
-        {/* Designated Family Safe Zones Grid */}
+        {/* Live User Safe Zones Section (Dynamic from Firestore safeZones) */}
         <div style={{ marginTop: '28px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '14px' }}>
-            <Shield size={20} color="var(--color-primary, #2E7D32)" />
-            <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
-              Designated Family Safe Zones
-            </h3>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <ShieldCheck size={20} color="var(--color-primary, #2E7D32)" />
+              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                Live Household Safe Zones ({safeZones.length})
+              </h3>
+            </div>
+
+            <button
+              onClick={handleOpenSafeZoneModal}
+              disabled={acquiringZoneLocation}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 14px',
+                borderRadius: '10px',
+                border: '1px solid var(--border-color, #E2E8F0)',
+                backgroundColor: 'var(--bg-surface, #FFFFFF)',
+                color: 'var(--color-primary, #2E7D32)',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={15} />
+              <span>Add Zone</span>
+            </button>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-              gap: '14px',
-            }}
-          >
-            {safeZones.map((zone) => {
-              const Icon = zone.icon;
-              return (
+          {safeZones.length === 0 ? (
+            <div
+              style={{
+                padding: '36px 20px',
+                textAlign: 'center',
+                backgroundColor: 'var(--bg-surface, #FFFFFF)',
+                border: '1px dashed var(--border-color, #E2E8F0)',
+                borderRadius: '16px',
+              }}
+            >
+              <Shield size={36} color="var(--color-primary, #2E7D32)" style={{ opacity: 0.4, marginBottom: '8px' }} />
+              <h4 style={{ margin: '0 0 4px 0', fontSize: '15px', color: 'var(--text-primary, #212121)' }}>
+                No custom safe zones established yet
+              </h4>
+              <p style={{ margin: '0 0 14px 0', fontSize: '13px', color: 'var(--text-secondary, #757575)' }}>
+                Establish a monitored perimeter for your home, school, or community center.
+              </p>
+              <button
+                onClick={handleOpenSafeZoneModal}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 16px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  backgroundColor: 'var(--color-primary, #2E7D32)',
+                  color: '#FFFFFF',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <Crosshair size={15} />
+                <span>Create Safe Zone from Current Location</span>
+              </button>
+            </div>
+          ) : (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gap: '14px',
+              }}
+            >
+              {safeZones.map((zone) => (
                 <div
-                  key={zone.name}
+                  key={zone.id}
                   style={{
-                    padding: '14px 16px',
+                    padding: '16px',
                     borderRadius: '14px',
                     backgroundColor: 'var(--bg-surface, #FFFFFF)',
                     border: '1px solid var(--border-color, #E2E8F0)',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'space-between',
                     gap: '12px',
                     boxShadow: '0 2px 6px rgba(0,0,0,0.02)',
                   }}
                 >
-                  <div
-                    style={{
-                      width: '40px',
-                      height: '40px',
-                      borderRadius: '10px',
-                      backgroundColor: 'rgba(46, 125, 50, 0.1)',
-                      color: 'var(--color-primary, #2E7D32)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Icon size={20} />
-                  </div>
-                  <div>
-                    <h4 style={{ margin: '0 0 2px 0', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
-                      {zone.name}
-                    </h4>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>
-                      <span>Radius: {zone.radius}</span>
-                      <span>•</span>
-                      <span style={{ color: 'var(--color-primary, #2E7D32)', fontWeight: 600 }}>{zone.status}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div
+                      style={{
+                        width: '40px',
+                        height: '40px',
+                        borderRadius: '10px',
+                        backgroundColor: 'rgba(46, 125, 50, 0.1)',
+                        color: 'var(--color-primary, #2E7D32)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Home size={20} />
+                    </div>
+                    <div>
+                      <h4 style={{ margin: '0 0 2px 0', fontSize: '14px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                        {zone.name}
+                      </h4>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>
+                        <span>Radius: {zone.radius}m</span>
+                        <span>•</span>
+                        <span style={{ color: 'var(--color-primary, #2E7D32)', fontWeight: 600 }}>Active Safe Zone</span>
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: 'var(--text-secondary, #94A3B8)', marginTop: '2px', fontFamily: 'monospace' }}>
+                        {zone.latitude.toFixed(4)}, {zone.longitude.toFixed(4)}
+                      </div>
                     </div>
                   </div>
+
+                  {isAdmin && (
+                    <button
+                      onClick={() => handleDeleteSafeZone(zone.id, zone.name)}
+                      disabled={deletingZoneId === zone.id}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: '6px',
+                        cursor: 'pointer',
+                        color: '#EF4444',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                      title="Delete safe zone"
+                      aria-label={`Delete safe zone ${zone.name}`}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  )}
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
+
+      {/* Modal: Create Safe Zone from Current Location */}
+      <AnimatePresence>
+        {isSafeZoneModalOpen && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              backgroundColor: 'rgba(0,0,0,0.5)',
+              backdropFilter: 'blur(4px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 3000,
+              padding: '16px',
+            }}
+            onClick={() => setIsSafeZoneModalOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.94, opacity: 0, y: 15 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.94, opacity: 0, y: 15 }}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                backgroundColor: 'var(--bg-surface, #FFFFFF)',
+                border: '1px solid var(--border-color, #E2E8F0)',
+                borderRadius: '18px',
+                padding: '24px',
+                maxWidth: '460px',
+                width: '100%',
+                boxShadow: '0 20px 40px rgba(0,0,0,0.2)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <ShieldCheck size={22} color="var(--color-primary, #2E7D32)" />
+                  <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
+                    Create Safe Zone
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSafeZoneModalOpen(false)}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-secondary, #757575)', cursor: 'pointer' }}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {/* Coordinates Preview Box */}
+              {zoneCoordinates && (
+                <div
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: '12px',
+                    backgroundColor: 'rgba(46, 125, 50, 0.08)',
+                    border: '1px solid rgba(46, 125, 50, 0.25)',
+                    fontSize: '12px',
+                    color: 'var(--text-primary, #212121)',
+                    marginBottom: '16px',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: 'var(--color-primary, #2E7D32)', marginBottom: '4px' }}>
+                    GPS Coordinates Acquired
+                  </div>
+                  <div style={{ fontFamily: 'monospace' }}>
+                    Latitude: {zoneCoordinates.latitude.toFixed(6)} | Longitude: {zoneCoordinates.longitude.toFixed(6)}
+                  </div>
+                  {zoneCoordinates.accuracy && (
+                    <div style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)', marginTop: '2px' }}>
+                      Accuracy: ±{Math.round(zoneCoordinates.accuracy)} meters
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <form onSubmit={handleSaveSafeZone} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary, #757575)', marginBottom: '6px' }}>
+                    Safe Zone Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Grandma's House, Soccer Pitch, High School"
+                    value={newZoneName}
+                    onChange={(e) => setNewZoneName(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-color, #E2E8F0)',
+                      backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+                      color: 'var(--text-primary, #212121)',
+                      fontSize: '13.5px',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary, #757575)', marginBottom: '6px' }}>
+                    Safe Radius (Meters)
+                  </label>
+                  <input
+                    type="number"
+                    min="50"
+                    max="5000"
+                    step="50"
+                    required
+                    value={newZoneRadius}
+                    onChange={(e) => setNewZoneRadius(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '10px 14px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-color, #E2E8F0)',
+                      backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+                      color: 'var(--text-primary, #212121)',
+                      fontSize: '13.5px',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <span style={{ fontSize: '11px', color: 'var(--text-secondary, #757575)' }}>
+                    Standard family perimeter recommendation is 200m.
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '12px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setIsSafeZoneModalOpen(false)}
+                    style={{
+                      padding: '10px 16px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-color, #E2E8F0)',
+                      backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+                      color: 'var(--text-secondary, #757575)',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Cancel
+                  </button>
+
+                  <motion.button
+                    type="submit"
+                    disabled={savingZone}
+                    whileTap={{ scale: 0.96 }}
+                    style={{
+                      padding: '10px 18px',
+                      borderRadius: '10px',
+                      border: 'none',
+                      backgroundColor: 'var(--color-primary, #2E7D32)',
+                      color: '#FFFFFF',
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      cursor: savingZone ? 'wait' : 'pointer',
+                    }}
+                  >
+                    {savingZone ? 'Establishing Zone...' : 'Save Safe Zone'}
+                  </motion.button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

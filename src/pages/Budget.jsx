@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { db, auth } from '../firebase/firebaseConfig';
 import { 
@@ -28,7 +28,8 @@ import {
   Sliders,
   CheckCircle2,
   Receipt,
-  Tag
+  Tag,
+  WifiOff
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -44,9 +45,74 @@ const CATEGORIES = [
   'Other'
 ];
 
+// ---------------------------------------------------------------------------
+// IndexedDB Offline Queueing Subsystem
+// ---------------------------------------------------------------------------
+const IDB_NAME = 'HomeHub_OfflineDB';
+const IDB_VERSION = 1;
+const IDB_STORE = 'offline_transactions';
+
+const openOfflineDB = () => {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined' || !window.indexedDB) {
+      resolve(null);
+      return;
+    }
+    const request = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+    request.onupgradeneeded = (e) => {
+      const dbInstance = e.target.result;
+      if (!dbInstance.objectStoreNames.contains(IDB_STORE)) {
+        dbInstance.createObjectStore(IDB_STORE, { keyPath: 'id' });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = (e) => reject(e.target.error);
+  });
+};
+
+const saveOfflineTransaction = async (tx) => {
+  try {
+    const idb = await openOfflineDB();
+    if (!idb) return;
+    const transaction = idb.transaction(IDB_STORE, 'readwrite');
+    const store = transaction.objectStore(IDB_STORE);
+    store.put(tx);
+  } catch (err) {
+    console.warn('[IndexedDB Save Warning]:', err);
+  }
+};
+
+const getOfflineTransactions = async () => {
+  try {
+    const idb = await openOfflineDB();
+    if (!idb) return [];
+    return new Promise((resolve) => {
+      const transaction = idb.transaction(IDB_STORE, 'readonly');
+      const store = transaction.objectStore(IDB_STORE);
+      const request = store.getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+};
+
+const removeOfflineTransaction = async (id) => {
+  try {
+    const idb = await openOfflineDB();
+    if (!idb) return;
+    const transaction = idb.transaction(IDB_STORE, 'readwrite');
+    const store = transaction.objectStore(IDB_STORE);
+    store.delete(id);
+  } catch (err) {
+    console.warn('[IndexedDB Remove Warning]:', err);
+  }
+};
+
 export default function Budget() {
   const navigate = useNavigate();
-  const { userProfile } = useAuth();
+  const { userProfile, currentUser } = useAuth();
   const { showSuccess, showWarning, showError } = useToast();
   
   const activeFamilyId = userProfile?.familyId || userProfile?.FamilyID;
@@ -54,9 +120,10 @@ export default function Budget() {
 
   // Data States
   const [familyAccount, setFamilyAccount] = useState(null);
-  const [expenses, setExpenses] = useState([]);
+  const [transactions, setTransactions] = useState([]);
   const [memberCompletedChores, setMemberCompletedChores] = useState([]);
   const [memberRedemptions, setMemberRedemptions] = useState([]);
+  const [pendingQueueCount, setPendingQueueCount] = useState(0);
 
   // Modals
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
@@ -64,7 +131,7 @@ export default function Budget() {
   const [filterCategory, setFilterCategory] = useState('All');
 
   // Expense Form State
-  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('Groceries');
   const [notes, setNotes] = useState('');
@@ -75,6 +142,50 @@ export default function Budget() {
   const [monthlySalaryInput, setMonthlySalaryInput] = useState(35000);
   const [savingsGoalInput, setSavingsGoalInput] = useState(10000);
   const [updatingControls, setUpdatingControls] = useState(false);
+
+  // Sync offline queue to Firestore
+  const syncOfflineQueue = useCallback(async () => {
+    if (!navigator.onLine || !activeFamilyId) return;
+    const offlineItems = await getOfflineTransactions();
+    if (offlineItems.length === 0) {
+      setPendingQueueCount(0);
+      return;
+    }
+
+    setPendingQueueCount(offlineItems.length);
+    for (const item of offlineItems) {
+      try {
+        await addDoc(collection(db, 'transactions'), {
+          FamilyID: item.FamilyID || activeFamilyId,
+          familyId: item.familyId || activeFamilyId,
+          UserID: item.UserID || currentUser?.uid || auth.currentUser?.uid || '',
+          userId: item.UserID || currentUser?.uid || auth.currentUser?.uid || '',
+          Amount: item.Amount,
+          Category: item.Category,
+          Description: item.Description,
+          TransactionDate: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          loggedBy: item.loggedBy || userProfile?.fullName || 'Household Member',
+          notes: item.notes || null,
+        });
+        await removeOfflineTransaction(item.id);
+      } catch (err) {
+        console.warn('Could not sync offline transaction to cloud:', err);
+      }
+    }
+    const remaining = await getOfflineTransactions();
+    setPendingQueueCount(remaining.length);
+  }, [activeFamilyId, currentUser, userProfile]);
+
+  // Online / Offline network listeners
+  useEffect(() => {
+    syncOfflineQueue();
+    const handleOnline = () => {
+      syncOfflineQueue();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [syncOfflineQueue]);
 
   // 1. Real-time Listener for FamilyAccount (Salary, Base Budget, Savings Goal)
   useEffect(() => {
@@ -106,43 +217,74 @@ export default function Budget() {
     return () => unsubscribe();
   }, [activeFamilyId]);
 
-  // 2. Real-time Listener for Household Expenses
+  // 2. Real-time Listener for Household Transactions & Expenses (Unified)
   useEffect(() => {
     if (!activeFamilyId) return;
 
-    const expensesRef = collection(db, 'expenses');
-    const q1 = query(expensesRef, where('familyId', '==', activeFamilyId));
-    const q2 = query(expensesRef, where('FamilyID', '==', activeFamilyId));
+    const txRef = collection(db, 'transactions');
+    const qTx1 = query(txRef, where('familyId', '==', activeFamilyId));
+    const qTx2 = query(txRef, where('FamilyID', '==', activeFamilyId));
 
-    const handleDocs = (snap) => {
-      const map = new Map();
-      snap.docs.forEach((d) => map.set(d.id, { id: d.id, ...d.data() }));
-      return map;
+    // Fallback to legacy expenses collection for backward compatibility
+    const expRef = collection(db, 'expenses');
+    const qExp1 = query(expRef, where('familyId', '==', activeFamilyId));
+    const qExp2 = query(expRef, where('FamilyID', '==', activeFamilyId));
+
+    let txMap1 = new Map();
+    let txMap2 = new Map();
+    let expMap1 = new Map();
+    let expMap2 = new Map();
+
+    const normalizeDoc = (docSnap) => {
+      const d = docSnap.data();
+      const rawDate = d.TransactionDate || d.createdAt || d.timestamp;
+      return {
+        id: docSnap.id,
+        ...d,
+        Description: d.Description || d.title || 'Domestic Expense',
+        Amount: Number(d.Amount ?? d.amount ?? 0),
+        Category: d.Category || d.category || 'Other',
+        loggedBy: d.loggedBy || 'Household Admin',
+        TransactionDate: rawDate,
+      };
     };
 
-    let map1 = new Map();
-    let map2 = new Map();
-
-    const merge = () => {
-      const merged = new Map([...map1, ...map2]);
+    const mergeAll = () => {
+      const merged = new Map([...txMap1, ...txMap2, ...expMap1, ...expMap2]);
       const list = Array.from(merged.values());
-      list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-      setExpenses(list);
+      list.sort((a, b) => {
+        const timeA = a.TransactionDate?.seconds || (typeof a.TransactionDate === 'number' ? a.TransactionDate : 0);
+        const timeB = b.TransactionDate?.seconds || (typeof b.TransactionDate === 'number' ? b.TransactionDate : 0);
+        return timeB - timeA;
+      });
+      setTransactions(list);
     };
 
-    const unsub1 = onSnapshot(q1, (snap) => {
-      map1 = handleDocs(snap);
-      merge();
+    const unsubTx1 = onSnapshot(qTx1, (snap) => {
+      txMap1 = new Map(snap.docs.map((d) => [d.id, normalizeDoc(d)]));
+      mergeAll();
     }, () => {});
 
-    const unsub2 = onSnapshot(q2, (snap) => {
-      map2 = handleDocs(snap);
-      merge();
+    const unsubTx2 = onSnapshot(qTx2, (snap) => {
+      txMap2 = new Map(snap.docs.map((d) => [d.id, normalizeDoc(d)]));
+      mergeAll();
+    }, () => {});
+
+    const unsubExp1 = onSnapshot(qExp1, (snap) => {
+      expMap1 = new Map(snap.docs.map((d) => [d.id, normalizeDoc(d)]));
+      mergeAll();
+    }, () => {});
+
+    const unsubExp2 = onSnapshot(qExp2, (snap) => {
+      expMap2 = new Map(snap.docs.map((d) => [d.id, normalizeDoc(d)]));
+      mergeAll();
     }, () => {});
 
     return () => {
-      unsub1();
-      unsub2();
+      unsubTx1();
+      unsubTx2();
+      unsubExp1();
+      unsubExp2();
     };
   }, [activeFamilyId]);
 
@@ -190,7 +332,7 @@ export default function Budget() {
   const monthlySalary = Number(familyAccount?.monthlySalary || 35000);
   const savingsGoal = Number(familyAccount?.savingsGoal || 10000);
 
-  const totalSpent = expenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  const totalSpent = transactions.reduce((sum, item) => sum + (Number(item.Amount) || 0), 0);
   const remainingBudget = householdBaseBudget - totalSpent;
   const budgetRatio = Math.min(100, Math.round((totalSpent / (householdBaseBudget || 1)) * 100));
 
@@ -225,43 +367,83 @@ export default function Budget() {
     }
   };
 
-  // Add Expense Entry
+  // Add Expense Entry with Optimistic UI & IndexedDB Offline Queueing
   const handleAddExpense = async (e) => {
     e.preventDefault();
-    const numAmount = parseFloat(amount);
+    const parsedAmount = parseFloat(amount);
 
-    if (!title.trim() || !numAmount || numAmount <= 0) {
-      showWarning('Please enter a valid title and positive amount.');
+    if (!description.trim() || isNaN(parsedAmount) || parsedAmount <= 0) {
+      showWarning('Please enter a valid expense description and positive numeric amount.');
+      return;
+    }
+
+    const finalAmount = Number(parsedAmount.toFixed(2));
+    const targetFamilyId = userProfile?.familyId || userProfile?.FamilyID || activeFamilyId;
+    const currentUid = currentUser?.uid || auth.currentUser?.uid;
+
+    if (!targetFamilyId || !currentUid) {
+      showError('Active household session not verified. Cannot log expense.');
       return;
     }
 
     setSavingExpense(true);
-    const user = auth.currentUser;
 
-    try {
-      await addDoc(collection(db, 'expenses'), {
-        familyId: activeFamilyId,
-        FamilyID: activeFamilyId,
-        title: title.trim(),
-        amount: numAmount,
-        category,
-        notes: notes.trim() || null,
-        loggedBy: userProfile?.fullName || user?.displayName || 'Household Admin',
-        loggedByUid: user?.uid || '',
-        createdAt: serverTimestamp(),
-      });
+    // 1. Construct required payload for collection `transactions`
+    const txPayload = {
+      FamilyID: targetFamilyId,
+      familyId: targetFamilyId,
+      UserID: currentUid,
+      userId: currentUid,
+      Amount: finalAmount,
+      Category: category.trim(),
+      Description: description.trim(),
+      notes: notes.trim() || null,
+      loggedBy: userProfile?.fullName || currentUser?.displayName || 'Household Admin',
+    };
 
-      showSuccess(`Logged expense "${title.trim()}" for R ${numAmount.toFixed(2)}!`);
-      setTitle('');
+    // 2. Instant Optimistic UI Update
+    const optimisticId = `opt_${Date.now()}`;
+    const optimisticTx = {
+      id: optimisticId,
+      ...txPayload,
+      TransactionDate: { seconds: Math.floor(Date.now() / 1000) },
+      isOptimistic: true,
+    };
+
+    setTransactions((prev) => [optimisticTx, ...prev]);
+    showSuccess(`Logged domestic expense "${description.trim()}" for R ${finalAmount.toFixed(2)}!`);
+
+    // Reset Form Fields and Close Modal immediately
+    const resetForm = () => {
+      setDescription('');
       setAmount('');
       setCategory('Groceries');
       setNotes('');
       setIsExpenseModalOpen(false);
-    } catch (err) {
-      console.error('Add expense error:', err);
-      showError('Failed to log expense: ' + err.message);
-    } finally {
       setSavingExpense(false);
+    };
+    resetForm();
+
+    // 3. IndexedDB Offline Queueing
+    await saveOfflineTransaction({
+      id: optimisticId,
+      ...txPayload,
+      timestamp: Date.now(),
+    });
+
+    // 4. Firestore Direct Network Write
+    try {
+      await addDoc(collection(db, 'transactions'), {
+        ...txPayload,
+        TransactionDate: serverTimestamp(),
+        createdAt: serverTimestamp(),
+      });
+
+      // Remove from offline IndexedDB queue upon confirmed write
+      await removeOfflineTransaction(optimisticId);
+    } catch (err) {
+      console.warn('Network issue writing to transactions collection, queued in IndexedDB:', err);
+      setPendingQueueCount((prev) => prev + 1);
     }
   };
 
@@ -271,17 +453,26 @@ export default function Budget() {
     if (!window.confirm(`Delete expense record "${expTitle}"?`)) return;
 
     try {
-      await deleteDoc(doc(db, 'expenses', id));
-      showSuccess(`Expense "${expTitle}" removed.`);
+      // Optimistic removal
+      setTransactions((prev) => prev.filter((t) => t.id !== id));
+      
+      // Try transactions collection
+      try {
+        await deleteDoc(doc(db, 'transactions', id));
+      } catch {
+        // Fallback to expenses collection
+        await deleteDoc(doc(db, 'expenses', id));
+      }
+      showSuccess(`Expense record "${expTitle}" removed.`);
     } catch (err) {
       console.error('Delete expense error:', err);
-      showError('Could not delete expense.');
+      showError('Could not delete expense record.');
     }
   };
 
-  const filteredExpenses = expenses.filter((e) => {
+  const filteredExpenses = transactions.filter((e) => {
     if (filterCategory === 'All') return true;
-    return e.category === filterCategory;
+    return e.Category === filterCategory;
   });
 
   return (
@@ -296,14 +487,32 @@ export default function Budget() {
             <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
               Family Code: <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>{activeFamilyId || 'None'}</strong>
             </span>
+            {pendingQueueCount > 0 && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  color: '#FB8C00',
+                  backgroundColor: 'rgba(251, 140, 0, 0.12)',
+                  padding: '2px 8px',
+                  borderRadius: '12px',
+                }}
+              >
+                <WifiOff size={12} />
+                {pendingQueueCount} queued offline
+              </span>
+            )}
           </div>
           <h1 style={styles.title}>
             {isAdmin ? 'Household Budget & Domestic Ledger' : 'My Allowance & Rewards Ledger'}
           </h1>
           <p style={styles.subtitle}>
             {isAdmin
-              ? 'Manage shared household expenses, salary caps, and savings goals.'
-              : 'Track your personal accumulated chore allowances, points balance, and redeemed vouchers.'}
+              ? 'Manage domestic expenses, monthly budget caps, and multi-tenant family allocations.'
+              : 'Track your personal accumulated chore allowances, reward points, and redeemed vouchers.'}
           </p>
         </div>
 
@@ -351,7 +560,7 @@ export default function Budget() {
       {/* VIEW 1: ADMIN HOUSEHOLD LEDGER VIEW */}
       {isAdmin ? (
         <>
-          {/* Overarching Household Metrics */}
+          {/* Household Metrics Cards */}
           <div style={styles.metricsGrid}>
             <div style={styles.metricCard}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -467,13 +676,20 @@ export default function Budget() {
                       <Tag size={16} />
                     </div>
                     <div>
-                      <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
-                        {exp.title}
-                      </h4>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                          {exp.Description}
+                        </h4>
+                        {exp.isOptimistic && (
+                          <span style={{ fontSize: '10px', color: '#FB8C00', fontWeight: 700 }}>
+                            (Syncing...)
+                          </span>
+                        )}
+                      </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px', fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-                        <span>{exp.category}</span>
+                        <span>{exp.Category}</span>
                         <span>•</span>
-                        <span>Logged by {exp.loggedBy || 'Admin'}</span>
+                        <span>Logged by {exp.loggedBy}</span>
                         {exp.notes && <span>• {exp.notes}</span>}
                       </div>
                     </div>
@@ -481,10 +697,10 @@ export default function Budget() {
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                     <span style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
-                      R {Number(exp.amount).toFixed(2)}
+                      R {Number(exp.Amount).toFixed(2)}
                     </span>
                     <button
-                      onClick={() => handleDeleteExpense(exp.id, exp.title)}
+                      onClick={() => handleDeleteExpense(exp.id, exp.Description)}
                       style={styles.iconBtn}
                       title="Delete expense"
                       aria-label="Delete expense"
@@ -499,7 +715,7 @@ export default function Budget() {
           </div>
         </>
       ) : (
-        /* VIEW 2: MEMBER ALLOWANCE & REWARDS LEDGER (Global bank limits completely hidden) */
+        /* VIEW 2: MEMBER ALLOWANCE & REWARDS LEDGER */
         <>
           <div style={styles.metricsGrid}>
             <div style={styles.metricCard}>
@@ -738,13 +954,13 @@ export default function Budget() {
 
               <form onSubmit={handleAddExpense} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 <div>
-                  <label style={styles.formLabel}>Expense Title *</label>
+                  <label style={styles.formLabel}>Expense Description / Title *</label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. Weekly Supermarket Groceries, Fiber Wi-Fi Bill"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
                     style={styles.formInput}
                   />
                 </div>
@@ -755,7 +971,7 @@ export default function Budget() {
                     <input
                       type="number"
                       step="0.01"
-                      min="1"
+                      min="0.01"
                       required
                       placeholder="e.g. 450.00"
                       value={amount}
@@ -765,7 +981,7 @@ export default function Budget() {
                   </div>
 
                   <div>
-                    <label style={styles.formLabel}>Category</label>
+                    <label style={styles.formLabel}>Category *</label>
                     <select
                       value={category}
                       onChange={(e) => setCategory(e.target.value)}
@@ -784,7 +1000,7 @@ export default function Budget() {
                   <label style={styles.formLabel}>Notes (Optional)</label>
                   <input
                     type="text"
-                    placeholder="e.g. Pick n Pay receipt, paid via debit card"
+                    placeholder="e.g. Woolworths receipt, paid via debit card"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     style={styles.formInput}
@@ -806,7 +1022,7 @@ export default function Budget() {
                     style={styles.primaryButton}
                     className="touch-target"
                   >
-                    {savingExpense ? 'Logging...' : 'Save Entry'}
+                    {savingExpense ? 'Logging...' : 'Save Transaction'}
                   </button>
                 </div>
               </form>

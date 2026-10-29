@@ -17,6 +17,8 @@ import Calendar from './pages/Calendar';
 import Location from './pages/Location';
 import Health from './pages/Health';
 import Profile from './pages/Profile';
+import TermsPrivacy from './pages/TermsPrivacy';
+import Compliance from './pages/Compliance';
 
 export default function App() {
   return (
@@ -30,6 +32,10 @@ export default function App() {
               <Route path="/login" element={<Login />} />
               <Route path="/register" element={<Register />} />
               <Route path="/join-family" element={<JoinFamily />} />
+
+              {/* Public & Globally Accessible Legal & Compliance Routes */}
+              <Route path="/terms-and-privacy" element={<TermsPrivacy />} />
+              <Route path="/compliance" element={<Compliance />} />
 
               {/* Protected Application Routes Wrapped with Shell & Access Control */}
               <Route element={<PrivateRoute />}>

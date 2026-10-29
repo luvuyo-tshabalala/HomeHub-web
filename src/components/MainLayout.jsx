@@ -10,10 +10,12 @@ import {
   MapPin, 
   User, 
   LogOut,
-  Sparkles
+  Sparkles,
+  ShieldCheck
 } from 'lucide-react';
 import HeaderBar from './HeaderBar';
 import BottomNav from './BottomNav';
+import Footer from './Footer';
 import QuickActionModal from './QuickActionModal';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -221,6 +223,32 @@ export default function MainLayout() {
                 <User size={19} strokeWidth={location.pathname === '/profile' ? 2.5 : 2} />
                 <span>Profile & Settings</span>
               </button>
+
+              {/* Compliance Link */}
+              <button
+                onClick={() => navigate('/compliance')}
+                className="touch-target"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: '12px',
+                  border: 'none',
+                  backgroundColor: location.pathname === '/compliance' ? 'var(--color-primary, #2E7D32)' : 'transparent',
+                  color: location.pathname === '/compliance' ? '#FFFFFF' : 'var(--text-secondary, #757575)',
+                  fontWeight: location.pathname === '/compliance' ? 700 : 500,
+                  fontSize: '14px',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  transition: 'all 0.15s ease',
+                  marginTop: '2px',
+                }}
+              >
+                <ShieldCheck size={19} strokeWidth={location.pathname === '/compliance' ? 2.5 : 2} />
+                <span>POPIA / Compliance</span>
+              </button>
             </nav>
           </div>
 
@@ -338,7 +366,7 @@ export default function MainLayout() {
             flex: 1,
             width: '100%',
             boxSizing: 'border-box',
-            padding: isMobile ? '16px 12px 84px 12px' : '24px',
+            padding: isMobile ? '16px 12px 24px 12px' : '24px 24px 32px 24px',
             display: 'flex',
             flexDirection: 'column',
           }}
@@ -356,6 +384,11 @@ export default function MainLayout() {
             </motion.div>
           </AnimatePresence>
         </main>
+
+        {/* Global Footer (With mobile bottom padding to prevent overlap with fixed BottomNav) */}
+        <div style={{ paddingBottom: isMobile ? '76px' : '0' }}>
+          <Footer />
+        </div>
 
         {/* 3. Mobile Adaptive Fixed Bottom Navigation Bar (< 768px) */}
         {isMobile && <BottomNav />}

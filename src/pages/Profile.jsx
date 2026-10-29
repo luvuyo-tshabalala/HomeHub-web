@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { 
   Home, 
@@ -14,21 +14,23 @@ import {
   UserPlus, 
   Loader2,
   Database,
-  ArrowRightLeft
+  ArrowRightLeft,
+  FileText,
+  Lock,
+  ExternalLink
 } from 'lucide-react';
 import { auth, db } from '../firebase/firebaseConfig';
 import { 
   doc, 
   getDoc, 
   getDocs, 
-  setDoc, 
   updateDoc, 
+  addDoc,
   collection, 
   query, 
   where, 
   onSnapshot, 
   writeBatch, 
-  arrayUnion, 
   serverTimestamp 
 } from 'firebase/firestore';
 import { useTheme } from '../context/ThemeContext';
@@ -49,11 +51,11 @@ export default function Profile() {
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Avatar upload state (Requirement 7)
+  // Avatar upload state
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState(null);
 
-  // Admin Section States (Requirements 6 & 9)
+  // Admin Section States
   const [householdMembers, setHouseholdMembers] = useState([]);
   const [pendingRequests, setPendingRequests] = useState([]);
   const [backupStatus, setBackupStatus] = useState('idle'); // 'idle' | 'backing-up' | 'success' | 'error'
@@ -143,7 +145,7 @@ export default function Profile() {
     };
   }, [activeFamilyId, isAdmin]);
 
-  // 3. Real-time Listener for Pending Join Requests (Requirement 6)
+  // 3. Real-time Listener for Pending Join Requests
   useEffect(() => {
     if (!activeFamilyId || !isAdmin) return;
 
@@ -165,7 +167,7 @@ export default function Profile() {
     return () => unsub();
   }, [activeFamilyId, isAdmin]);
 
-  // 4. Handle Avatar Upload via storageService (Requirement 7)
+  // 4. Handle Avatar Upload via storageService
   const handleAvatarChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -176,7 +178,6 @@ export default function Profile() {
       return;
     }
 
-    // Generate quick local preview
     const localUrl = URL.createObjectURL(file);
     setAvatarPreview(localUrl);
     setAvatarUploading(true);
@@ -189,7 +190,6 @@ export default function Profile() {
     } catch (err) {
       console.error('Avatar upload failed:', err);
       showError(err.message || 'Failed to upload profile picture.');
-      // Revert preview on failure
       setAvatarPreview(profile?.photoURL || null);
     } finally {
       setAvatarUploading(false);
@@ -222,22 +222,32 @@ export default function Profile() {
     }
   };
 
-  // 6. Admin Approve Join Request (Requirement 6: writeBatch)
+  // 6. Admin Approve Join Request via Atomic writeBatch (Phase 1 Fix)
   const handleApproveRequest = async (request) => {
+    if (!activeFamilyId) {
+      showError('Active household familyId is null or missing. Cannot approve request.');
+      return;
+    }
+
+    const applicantUid = request.userId;
+    if (!applicantUid) {
+      showError('Applicant UID missing from join request.');
+      return;
+    }
+
     setActionProcessingId(request.id);
     try {
       const batch = writeBatch(db);
 
-      // A. Update joinRequests doc
+      // 1. joinRequests/{requestId} updates to { status: 'approved', approvedAt: serverTimestamp() }
       const reqRef = doc(db, 'joinRequests', request.id);
       batch.update(reqRef, {
         status: 'approved',
-        reviewedBy: auth.currentUser?.uid || 'admin',
-        reviewedAt: serverTimestamp(),
+        approvedAt: serverTimestamp(),
       });
 
-      // B. Set familyId and role on applicant's users record
-      const applicantRef = doc(db, 'users', request.userId);
+      // 2. users/{applicantUid} updates to { familyId: targetFamilyId, FamilyID: targetFamilyId, role: 'Member', updatedAt: serverTimestamp() }
+      const applicantRef = doc(db, 'users', applicantUid);
       batch.update(applicantRef, {
         familyId: activeFamilyId,
         FamilyID: activeFamilyId,
@@ -245,18 +255,11 @@ export default function Profile() {
         updatedAt: serverTimestamp(),
       });
 
-      // C. Append applicant UID to FamilyAccount.members array
-      const familyRef = doc(db, 'FamilyAccount', activeFamilyId);
-      batch.update(familyRef, {
-        members: arrayUnion(request.userId),
-        updatedAt: serverTimestamp(),
-      });
-
       await batch.commit();
-      showSuccess(`Approved ${request.fullName || 'Member'} into household! 🎉`);
+      showSuccess(`Approved ${request.fullName || 'Member'} into household ${activeFamilyId}! 🎉`);
     } catch (err) {
-      console.error('Approval failed:', err);
-      showError('Failed to approve request: ' + err.message);
+      console.error('Approval batch failed:', err);
+      showError('Failed to approve request: ' + (err.message || 'Permission denied'));
     } finally {
       setActionProcessingId(null);
     }
@@ -270,7 +273,7 @@ export default function Profile() {
       await updateDoc(reqRef, {
         status: 'rejected',
         reviewedBy: auth.currentUser?.uid || 'admin',
-        reviewedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       showSuccess(`Declined join request from ${request.fullName || 'Applicant'}.`);
     } catch (err) {
@@ -281,12 +284,11 @@ export default function Profile() {
     }
   };
 
-  // 7. Admin Privilege Delegation Toggle (Requirement 9)
+  // 7. Admin Privilege Delegation Toggle
   const handleToggleMemberRole = async (targetMember) => {
     const isTargetAdmin = targetMember.role === 'Admin' || targetMember.role === 'Parent';
     const nextRole = isTargetAdmin ? 'Member' : 'Admin';
 
-    // Prevent sole Admin from demoting themselves
     if (isTargetAdmin) {
       const adminCount = householdMembers.filter(
         (m) => m.role === 'Admin' || m.role === 'Parent'
@@ -320,7 +322,7 @@ export default function Profile() {
     }
   };
 
-  // 8. Manual Database Backup & Direct Download (Requirement 9)
+  // 8. Downloadable JSON Database Backup (Phase 4 Requirement 9)
   const handleGenerateBackup = async () => {
     if (!activeFamilyId) {
       showError('No active household to backup.');
@@ -330,92 +332,143 @@ export default function Profile() {
     setBackupStatus('backing-up');
     try {
       const user = auth.currentUser;
+      const adminName = userProfile?.fullName || user?.displayName || user?.email || 'Admin';
 
-      // 1. Snapshot FamilyAccount
+      // 1. Query FamilyAccount
       const familyDocSnap = await getDoc(doc(db, 'FamilyAccount', activeFamilyId));
-      const familyMetadata = familyDocSnap.exists() ? familyDocSnap.data() : { familyId: activeFamilyId };
+      const familyAccountData = familyDocSnap.exists() ? { id: familyDocSnap.id, ...familyDocSnap.data() } : { familyId: activeFamilyId };
 
-      // 2. Snapshot Users linked to familyId
+      // 2. Query Users linked to familyId
       const usersSnap1 = await getDocs(query(collection(db, 'users'), where('familyId', '==', activeFamilyId)));
       const usersSnap2 = await getDocs(query(collection(db, 'users'), where('FamilyID', '==', activeFamilyId)));
       const usersMap = new Map();
-      usersSnap1.docs.forEach(d => usersMap.set(d.id, { id: d.id, ...d.data() }));
-      usersSnap2.docs.forEach(d => usersMap.set(d.id, { id: d.id, ...d.data() }));
-      const membersData = Array.from(usersMap.values());
+      usersSnap1.docs.forEach((d) => usersMap.set(d.id, { id: d.id, ...d.data() }));
+      usersSnap2.docs.forEach((d) => usersMap.set(d.id, { id: d.id, ...d.data() }));
+      const usersData = Array.from(usersMap.values());
 
-      // 3. Snapshot Chores
-      const choresSnap = await getDocs(query(collection(db, 'chores'), where('familyId', '==', activeFamilyId)));
-      const choresData = choresSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // 3. Query Chores
+      const choresSnap1 = await getDocs(query(collection(db, 'chores'), where('familyId', '==', activeFamilyId)));
+      const choresSnap2 = await getDocs(query(collection(db, 'chores'), where('FamilyID', '==', activeFamilyId)));
+      const choresMap = new Map();
+      choresSnap1.docs.forEach((d) => choresMap.set(d.id, { id: d.id, ...d.data() }));
+      choresSnap2.docs.forEach((d) => choresMap.set(d.id, { id: d.id, ...d.data() }));
+      const choresData = Array.from(choresMap.values());
 
-      // 4. Snapshot Health Records
-      const healthSnap = await getDocs(query(collection(db, 'healthRecords'), where('familyId', '==', activeFamilyId)));
-      const healthData = healthSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // 4. Query Transactions (and legacy expenses)
+      const txSnap1 = await getDocs(query(collection(db, 'transactions'), where('familyId', '==', activeFamilyId)));
+      const txSnap2 = await getDocs(query(collection(db, 'transactions'), where('FamilyID', '==', activeFamilyId)));
+      const expSnap1 = await getDocs(query(collection(db, 'expenses'), where('familyId', '==', activeFamilyId)));
+      const expSnap2 = await getDocs(query(collection(db, 'expenses'), where('FamilyID', '==', activeFamilyId)));
+      const txMap = new Map();
+      txSnap1.docs.forEach((d) => txMap.set(d.id, { id: d.id, ...d.data() }));
+      txSnap2.docs.forEach((d) => txMap.set(d.id, { id: d.id, ...d.data() }));
+      expSnap1.docs.forEach((d) => txMap.set(d.id, { id: d.id, ...d.data() }));
+      expSnap2.docs.forEach((d) => txMap.set(d.id, { id: d.id, ...d.data() }));
+      const transactionsData = Array.from(txMap.values());
 
-      // 5. Snapshot Budget & Expenses
-      const budgetSnap = await getDocs(query(collection(db, 'expenses'), where('familyId', '==', activeFamilyId)));
-      const budgetData = budgetSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // 5. Query Health Records
+      const healthSnap1 = await getDocs(query(collection(db, 'healthRecords'), where('familyId', '==', activeFamilyId)));
+      const healthSnap2 = await getDocs(query(collection(db, 'healthRecords'), where('FamilyID', '==', activeFamilyId)));
+      const healthMap = new Map();
+      healthSnap1.docs.forEach((d) => healthMap.set(d.id, { id: d.id, ...d.data() }));
+      healthSnap2.docs.forEach((d) => healthMap.set(d.id, { id: d.id, ...d.data() }));
+      const healthRecordsData = Array.from(healthMap.values());
 
-      // 6. Snapshot LocationLog
-      const locationLogSnap = await getDocs(query(collection(db, 'LocationLog'), where('familyId', '==', activeFamilyId)));
-      const locationLogData = locationLogSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // 6. Query Safe Zones
+      const safeZonesSnap1 = await getDocs(query(collection(db, 'safeZones'), where('familyId', '==', activeFamilyId)));
+      const safeZonesSnap2 = await getDocs(query(collection(db, 'safeZones'), where('FamilyID', '==', activeFamilyId)));
+      const safeZonesMap = new Map();
+      safeZonesSnap1.docs.forEach((d) => safeZonesMap.set(d.id, { id: d.id, ...d.data() }));
+      safeZonesSnap2.docs.forEach((d) => safeZonesMap.set(d.id, { id: d.id, ...d.data() }));
+      const safeZonesData = Array.from(safeZonesMap.values());
 
-      const totalRecordCount = 1 + membersData.length + choresData.length + healthData.length + budgetData.length + locationLogData.length;
-      const backupTimestamp = Date.now();
-      const backupId = `backup_${activeFamilyId}_${backupTimestamp}`;
+      // 7. Query Calendar Events
+      const calendarSnap1 = await getDocs(query(collection(db, 'calendarEvents'), where('familyId', '==', activeFamilyId)));
+      const calendarSnap2 = await getDocs(query(collection(db, 'calendarEvents'), where('FamilyID', '==', activeFamilyId)));
+      const calendarMap = new Map();
+      calendarSnap1.docs.forEach((d) => calendarMap.set(d.id, { id: d.id, ...d.data() }));
+      calendarSnap2.docs.forEach((d) => calendarMap.set(d.id, { id: d.id, ...d.data() }));
+      const calendarEventsData = Array.from(calendarMap.values());
 
-      const backupPayload = {
-        backupId,
-        familyId: activeFamilyId,
-        recordCount: totalRecordCount,
-        adminUid: user?.uid || 'unknown',
-        timestamp: new Date().toISOString(),
-        collections: {
-          FamilyAccount: familyMetadata,
-          users: membersData,
-          chores: choresData,
-          healthRecords: healthData,
-          budget: budgetData,
-          LocationLog: locationLogData,
+      const totalRecordCount = 1 + usersData.length + choresData.length + transactionsData.length + healthRecordsData.length + safeZonesData.length + calendarEventsData.length;
+      const exportTimestamp = new Date().toISOString();
+
+// Sanitize Firestore Timestamp objects into ISO strings to prevent circular JSON serialization issues
+      const sanitizeData = (items) => {
+        if (!Array.isArray(items)) return [];
+        return items.map((item) => {
+          if (!item || typeof item !== 'object') return item;
+          const sanitized = {};
+          for (const [key, value] of Object.entries(item)) {
+            sanitized[key] =
+              value && typeof value.toDate === 'function'
+                ? value.toDate().toISOString()
+                : value;
+          }
+          return sanitized;
+        });
+      };
+
+      // Structure into strict specification payload format
+      const backupData = {
+        metadata: {
+          familyId: activeFamilyId,
+          exportedAt: exportTimestamp,
+          exportedBy: adminName,
+          totalRecords: totalRecordCount,
+        },
+        data: {
+          FamilyAccount: sanitizeData(familyAccountData),
+          users: sanitizeData(usersData),
+          chores: sanitizeData(choresData),
+          transactions: sanitizeData(transactionsData),
+          healthRecords: sanitizeData(healthRecordsData),
+          safeZones: sanitizeData(safeZonesData),
+          calendarEvents: sanitizeData(calendarEventsData),
         },
       };
 
-      // Store record in databaseBackups/{backupId} with metadata
-      await setDoc(doc(db, 'databaseBackups', backupId), {
-        backupId,
-        familyId: activeFamilyId,
-        recordCount: totalRecordCount,
-        adminUid: user?.uid || 'unknown',
-        timestamp: serverTimestamp(),
-        createdAt: serverTimestamp(),
-      });
+      // 1. Trigger downloadable blob
+      const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `HomeHub_Backup_${userProfile?.familyId || activeFamilyId}_${Date.now()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
 
-      // Serialize into indented JSON payload
-      const jsonData = JSON.stringify(backupPayload, null, 2);
+      // Revoke blob URL with a small timeout so the browser download stream initiates cleanly
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      // Trigger client-side browser file download titled HomeHub_Backup_${familyId}_${Date.now()}.json
-      const blob = new Blob([jsonData], { type: 'application/json' });
-      const downloadUrl = URL.createObjectURL(blob);
-      const downloadLink = document.createElement('a');
-      downloadLink.href = downloadUrl;
-      downloadLink.download = `HomeHub_Backup_${activeFamilyId}_${backupTimestamp}.json`;
-      document.body.appendChild(downloadLink);
-      downloadLink.click();
-      document.body.removeChild(downloadLink);
-      URL.revokeObjectURL(downloadUrl);
+      // 2. Write audit record to databaseBackups collection (non-blocking)
+      try {
+        await addDoc(collection(db, 'databaseBackups'), {
+          familyId: activeFamilyId,
+          FamilyID: activeFamilyId,
+          exportedBy: adminName,
+          adminUid: user?.uid || auth.currentUser?.uid || '',
+          totalRecords: totalRecordCount,
+          exportedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        });
+      } catch (auditErr) {
+        console.warn('Backup audit log could not be saved to Firestore (check databaseBackups security rules):', auditErr);
+      }
 
       setBackupStatus('success');
       setBackupSummary({
-        backupId,
         recordCount: totalRecordCount,
-        members: membersData.length,
+        users: usersData.length,
         chores: choresData.length,
-        health: healthData.length,
-        budget: budgetData.length,
-        locationLogs: locationLogData.length,
+        transactions: transactionsData.length,
+        health: healthRecordsData.length,
+        safeZones: safeZonesData.length,
+        calendarEvents: calendarEventsData.length,
         time: new Date().toLocaleTimeString(),
       });
 
-      showSuccess(`Household backup generated! (${totalRecordCount} records exported) 💾`);
+      showSuccess(`Household database backup successfully downloaded! (${totalRecordCount} records exported) 💾`);
     } catch (err) {
       console.error('Backup generation error:', err);
       setBackupStatus('error');
@@ -451,7 +504,7 @@ export default function Profile() {
           </div>
           <h1 style={styles.title}>Profile & Household Settings</h1>
           <p style={styles.subtitle}>
-            Manage profile photo, preferences, administrative privileges, and database backups.
+            Manage profile photo, preferences, administrative privileges, legal compliance, and database backups.
           </p>
         </div>
 
@@ -463,111 +516,170 @@ export default function Profile() {
 
       <div style={styles.profileLayoutGrid}>
         {/* Left Column: Avatar & User Information */}
-        <div style={styles.card}>
-          <h3 style={styles.cardTitle}>Identity & Avatar</h3>
-          <p style={styles.cardDesc}>
-            Upload a profile photo (PNG, JPG, WEBP under 5MB) to represent you across the household.
-          </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div style={styles.card}>
+            <h3 style={styles.cardTitle}>Identity & Avatar</h3>
+            <p style={styles.cardDesc}>
+              Upload a profile photo (PNG, JPG, WEBP under 5MB) to represent you across the household.
+            </p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', margin: '20px 0' }}>
-            {/* Interactive Avatar Preview (Requirement 7) */}
-            <div style={{ position: 'relative' }}>
-              <div style={styles.avatarLarge}>
-                {activePhoto ? (
-                  <img
-                    src={activePhoto}
-                    alt={fullName || 'Avatar'}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                ) : (
-                  userInitials
-                )}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', margin: '20px 0' }}>
+              <div style={{ position: 'relative' }}>
+                <div style={styles.avatarLarge}>
+                  {activePhoto ? (
+                    <img
+                      src={activePhoto}
+                      alt={fullName || 'Avatar'}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : (
+                    userInitials
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={avatarUploading}
+                  style={styles.avatarCameraBtn}
+                  title="Upload profile picture"
+                  aria-label="Upload profile picture"
+                  className="touch-target"
+                >
+                  {avatarUploading ? <Loader2 size={16} className="animate-spin" /> : <Camera size={16} />}
+                </button>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleAvatarChange}
+                  style={{ display: 'none' }}
+                />
               </div>
 
-              {/* Upload Trigger Button */}
+              <div style={{ marginTop: '14px', textAlign: 'center' }}>
+                <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
+                  {fullName || userProfile?.fullName || 'Family Member'}
+                </h4>
+                <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
+                  {auth.currentUser?.email}
+                </span>
+              </div>
+            </div>
+
+            {/* Edit Profile Form */}
+            <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label style={styles.formLabel}>Full Legal Name</label>
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  style={styles.formInput}
+                />
+              </div>
+
+              <div>
+                <label style={styles.formLabel}>Email Address</label>
+                <input
+                  type="email"
+                  disabled
+                  value={auth.currentUser?.email || ''}
+                  style={{ ...styles.formInput, opacity: 0.65, cursor: 'not-allowed' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0' }}>
+                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #212121)' }}>
+                  Push Notifications
+                </span>
+                <input
+                  type="checkbox"
+                  checked={notificationsEnabled}
+                  onChange={(e) => setNotificationsEnabled(e.target.checked)}
+                  style={{ width: '18px', height: '18px', accentColor: 'var(--color-primary, #2E7D32)' }}
+                />
+              </div>
+
               <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={avatarUploading}
-                style={styles.avatarCameraBtn}
-                title="Upload profile picture"
-                aria-label="Upload profile picture"
+                type="submit"
+                disabled={saving}
+                style={styles.primaryButton}
                 className="touch-target"
               >
-                {avatarUploading ? <Loader2 size={16} className="animate-spin" /> : <Camera size={16} />}
+                <Save size={16} style={{ marginRight: '6px' }} />
+                {saving ? 'Saving Changes...' : 'Save Profile Changes'}
               </button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={handleAvatarChange}
-                style={{ display: 'none' }}
-              />
-            </div>
-
-            <div style={{ marginTop: '14px', textAlign: 'center' }}>
-              <h4 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: 'var(--text-primary, #212121)' }}>
-                {fullName || userProfile?.fullName || 'Family Member'}
-              </h4>
-              <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
-                {auth.currentUser?.email}
-              </span>
-            </div>
+            </form>
           </div>
 
-          {/* Edit Profile Form */}
-          <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div>
-              <label style={styles.formLabel}>Full Name</label>
-              <input
-                type="text"
-                required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                style={styles.formInput}
-              />
+          {/* Legal, Privacy & Compliance Section */}
+          <div style={styles.card}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+              <ShieldCheck size={18} color="var(--color-primary, #2E7D32)" />
+              <h3 style={styles.cardTitle}>Legal, Privacy & Compliance</h3>
             </div>
+            <p style={styles.cardDesc}>
+              Review statutory POPIA and GDPR compliance documents, data subject rights, and platform terms.
+            </p>
 
-            <div>
-              <label style={styles.formLabel}>Email Address</label>
-              <input
-                type="email"
-                disabled
-                value={auth.currentUser?.email || ''}
-                style={{ ...styles.formInput, opacity: 0.65, cursor: 'not-allowed' }}
-              />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
+              <Link
+                to="/terms-and-privacy"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+                  border: '1px solid var(--border-color, #E2E8F0)',
+                  color: 'var(--text-primary, #212121)',
+                  textDecoration: 'none',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <FileText size={16} color="var(--color-primary, #2E7D32)" />
+                  <span>Terms of Use & Privacy Policy</span>
+                </div>
+                <ExternalLink size={14} color="var(--text-secondary, #757575)" />
+              </Link>
+
+              <Link
+                to="/compliance"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  backgroundColor: 'var(--bg-surface-subtle, #FAFAFA)',
+                  border: '1px solid var(--border-color, #E2E8F0)',
+                  color: 'var(--text-primary, #212121)',
+                  textDecoration: 'none',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Lock size={16} color="#0284C7" />
+                  <span>POPIA / GDPR Compliance Charter</span>
+                </div>
+                <ExternalLink size={14} color="var(--text-secondary, #757575)" />
+              </Link>
             </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 0' }}>
-              <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary, #212121)' }}>
-                Push Notifications
-              </span>
-              <input
-                type="checkbox"
-                checked={notificationsEnabled}
-                onChange={(e) => setNotificationsEnabled(e.target.checked)}
-                style={{ width: '18px', height: '18px', accentColor: 'var(--color-primary, #2E7D32)' }}
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving}
-              style={styles.primaryButton}
-              className="touch-target"
-            >
-              <Save size={16} style={{ marginRight: '6px' }} />
-              {saving ? 'Saving Changes...' : 'Save Profile Changes'}
-            </button>
-          </form>
+          </div>
         </div>
 
         {/* Right Column: Admin Tools or Household Info */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {isAdmin ? (
             <>
-              {/* ADMIN TOOL 1: PENDING HOUSEHOLD JOIN REQUESTS (Requirement 6) */}
+              {/* ADMIN TOOL 1: PENDING HOUSEHOLD JOIN REQUESTS */}
               <div style={styles.card}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -582,7 +694,7 @@ export default function Profile() {
                 </div>
 
                 <p style={styles.cardDesc}>
-                  Review and approve members requesting to join household <strong>{activeFamilyId}</strong>.
+                  Review and approve members requesting to join household <strong>{activeFamilyId}</strong> via atomic batch update.
                 </p>
 
                 {pendingRequests.length === 0 ? (
@@ -613,7 +725,7 @@ export default function Profile() {
                             className="touch-target"
                           >
                             <UserCheck size={15} style={{ marginRight: '4px' }} />
-                            Approve
+                            {actionProcessingId === req.id ? 'Approving...' : 'Approve'}
                           </button>
 
                           <button
@@ -632,7 +744,7 @@ export default function Profile() {
                 )}
               </div>
 
-              {/* ADMIN TOOL 2: HOUSEHOLD PRIVILEGE DELEGATION (Requirement 9) */}
+              {/* ADMIN TOOL 2: HOUSEHOLD PRIVILEGE DELEGATION */}
               <div style={styles.card}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                   <ShieldCheck size={18} color="var(--color-primary, #2E7D32)" />
@@ -640,7 +752,7 @@ export default function Profile() {
                 </div>
 
                 <p style={styles.cardDesc}>
-                  Promote members to Admin or delegate domestic responsibilities. An Admin cannot demote themselves if they are the sole administrator.
+                  Promote members to Admin or delegate domestic responsibilities. At least one administrator is required.
                 </p>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px' }}>
@@ -718,7 +830,7 @@ export default function Profile() {
                 </div>
 
                 <p style={styles.cardDesc}>
-                  Export an immutable, structured JSON snapshot of all household records across FamilyAccount, users, chores, healthRecords, budget, and LocationLog.
+                  Export an immutable, structured JSON snapshot of all household records across FamilyAccount, users, chores, transactions, healthRecords, safeZones, and calendarEvents.
                 </p>
 
                 {backupSummary && (
@@ -730,14 +842,14 @@ export default function Profile() {
                       border: '1px solid rgba(46, 125, 50, 0.25)',
                       fontSize: '12px',
                       color: 'var(--text-primary, #212121)',
-                      marginBottom: '14px',
+                      margin: '14px 0',
                     }}
                   >
                     <div style={{ fontWeight: 700, color: 'var(--color-primary, #2E7D32)', marginBottom: '4px' }}>
-                      Last Snapshot Generated at {backupSummary.time}
+                      Snapshot Generated at {backupSummary.time}
                     </div>
                     <div>
-                      Exported <strong>{backupSummary.recordCount}</strong> total items ({backupSummary.members} members, {backupSummary.chores} chores, {backupSummary.health} health logs, {backupSummary.budget} expenses, {backupSummary.locationLogs} location pings).
+                      Exported <strong>{backupSummary.recordCount}</strong> total records ({backupSummary.users} members, {backupSummary.chores} chores, {backupSummary.transactions} transactions, {backupSummary.health} health logs, {backupSummary.safeZones} safe zones, {backupSummary.calendarEvents} calendar events).
                     </div>
                   </div>
                 )}
@@ -763,12 +875,13 @@ export default function Profile() {
                     fontWeight: 700,
                     cursor: backupStatus === 'backing-up' ? 'wait' : 'pointer',
                     boxShadow: '0 4px 12px rgba(46, 125, 50, 0.25)',
+                    marginTop: '12px',
                   }}
                 >
                   {backupStatus === 'backing-up' ? (
                     <>
                       <Loader2 size={16} className="animate-spin" />
-                      <span>Gathering Household Records...</span>
+                      <span>Gathering All Household Records...</span>
                     </>
                   ) : (
                     <>
@@ -795,6 +908,7 @@ export default function Profile() {
                   display: 'flex',
                   alignItems: 'center',
                   gap: '12px',
+                  marginTop: '12px',
                 }}
               >
                 <Home size={22} color="var(--color-primary, #2E7D32)" />

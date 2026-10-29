@@ -8,14 +8,32 @@ import {
   ChevronRight,
   Utensils,
   CalendarDays,
-  Sparkles
+  Sparkles,
+  Trash2,
+  CalendarX,
+  X
 } from 'lucide-react';
+import { 
+  collection, 
+  query, 
+  where, 
+  onSnapshot, 
+  addDoc, 
+  deleteDoc, 
+  doc, 
+  serverTimestamp 
+} from 'firebase/firestore';
+import { db, auth } from '../firebase/firebaseConfig';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import AnimatedPageIcon from '../components/AnimatedPageIcon';
 import './Calendar.css';
 
 export default function Calendar() {
-  const { showSuccess } = useToast();
+  const { userProfile, currentUser } = useAuth();
+  const { showSuccess, showError, showWarning } = useToast();
+
+  const activeFamilyId = userProfile?.familyId || userProfile?.FamilyID || 'FAM-DEFAULT';
 
   // 1. Live Clock Ticker Hook (Updates every second)
   const [currentTime, setCurrentTime] = useState(() => new Date());
@@ -43,6 +61,18 @@ export default function Calendar() {
   // Modals state
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
   const [isMealModalOpen, setIsMealModalOpen] = useState(false);
+  const [savingEvent, setSavingEvent] = useState(false);
+  const [deletingEventId, setDeletingEventId] = useState(null);
+
+  // New Event Form State
+  const [newEventTitle, setNewEventTitle] = useState('');
+  const [newEventDate, setNewEventDate] = useState(todayKey);
+  const [newEventTime, setNewEventTime] = useState('10:00');
+  const [newEventType, setNewEventType] = useState('info');
+
+  // Live Firestore Events Store (Keyed by YYYY-MM-DD)
+  const [eventsByDate, setEventsByDate] = useState({});
+  const [allEventsList, setAllEventsList] = useState([]);
 
   // Close modals on Escape key
   useEffect(() => {
@@ -56,36 +86,71 @@ export default function Calendar() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isEventModalOpen, isMealModalOpen]);
 
-  // New Event Form State
-  const [newEventTitle, setNewEventTitle] = useState('');
-  const [newEventDate, setNewEventDate] = useState(todayKey);
-  const [newEventTime, setNewEventTime] = useState('10:00');
-  const [newEventType, setNewEventType] = useState('info');
+  // 2. Real-time Firestore Listener for Collection `calendarEvents` (Filtered by familyId)
+  useEffect(() => {
+    if (!activeFamilyId) return;
 
-  // Dynamic Saved Events Store Keyed by YYYY-MM-DD
-  const [events, setEvents] = useState(() => ({
-    [todayKey]: [
-      { id: 101, title: 'Morning Family Standup', type: 'info', time: '09:00' },
-      { id: 102, title: 'Grocery Run & Pantry Restock', type: 'urgent', time: '14:30' },
-      { id: 103, title: 'Kids Soccer Practice', type: 'success', time: '17:00' }
-    ],
-    '2026-10-04': [{ id: 1, title: 'Pediatric Visit', type: 'urgent', time: '09:30' }],
-    '2026-10-12': [{ id: 2, title: 'Soccer Practice', type: 'info', time: '16:00' }],
-    '2026-10-15': [{ id: 3, title: 'Family Dinner Out', type: 'success', time: '19:00' }],
-    '2026-10-22': [{ id: 4, title: 'Chore Deadline', type: 'urgent', time: '18:00' }],
-    '2026-11-05': [{ id: 5, title: 'Parent Teacher Conference', type: 'info', time: '13:00' }],
-    '2026-11-26': [{ id: 6, title: 'Thanksgiving Meal', type: 'success', time: '14:00' }]
-  }));
+    const eventsRef = collection(db, 'calendarEvents');
+    const q1 = query(eventsRef, where('familyId', '==', activeFamilyId));
+    const q2 = query(eventsRef, where('FamilyID', '==', activeFamilyId));
 
-  // Dynamic Weekly Meals State
+    let evMap1 = new Map();
+    let evMap2 = new Map();
+
+    const processEvents = () => {
+      const mergedMap = new Map([...evMap1, ...evMap2]);
+      const list = Array.from(mergedMap.values());
+
+      // Group events by date key (YYYY-MM-DD)
+      const grouped = {};
+      list.forEach((evt) => {
+        const key = evt.date || todayKey;
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push(evt);
+      });
+
+      // Sort items within each day by time
+      Object.keys(grouped).forEach((k) => {
+        grouped[k].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      });
+
+      setAllEventsList(list);
+      setEventsByDate(grouped);
+    };
+
+    const unsub1 = onSnapshot(
+      q1,
+      (snap) => {
+        evMap1 = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
+        processEvents();
+      },
+      (err) => console.warn('calendarEvents query error (familyId):', err)
+    );
+
+    const unsub2 = onSnapshot(
+      q2,
+      (snap) => {
+        evMap2 = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
+        processEvents();
+      },
+      () => {}
+    );
+
+    return () => {
+      unsub1();
+      unsub2();
+    };
+  }, [activeFamilyId, todayKey]);
+
+  // Weekly Meals State
   const [weeklyMeals, setWeeklyMeals] = useState([
-    { id: 0, day: 'Monday', meal: 'Grilled Chicken Salad', chef: 'Thabang', status: 'Planned', type: 'info' },
-    { id: 1, day: 'Tuesday', meal: 'Spaghetti Bolognese', chef: 'Lee', status: 'Prep Ready', type: 'success' },
-    { id: 2, day: 'Wednesday', meal: 'Vegetable Stir-fry', chef: 'Sarah', status: 'Missing Ingredients', type: 'warning' },
-    { id: 3, day: 'Thursday', meal: 'Taco Night', chef: 'Thabang', status: 'Planned', type: 'info' },
+    { id: 0, day: 'Monday', meal: 'Grilled Chicken Salad', chef: 'Family', status: 'Planned', type: 'info' },
+    { id: 1, day: 'Tuesday', meal: 'Spaghetti Bolognese', chef: 'Family', status: 'Prep Ready', type: 'success' },
+    { id: 2, day: 'Wednesday', meal: 'Vegetable Stir-fry', chef: 'Family', status: 'Missing Ingredients', type: 'warning' },
+    { id: 3, day: 'Thursday', meal: 'Taco Night', chef: 'Family', status: 'Planned', type: 'info' },
     { id: 4, day: 'Friday', meal: 'Homemade Pizza', chef: 'Family', status: 'Planned', type: 'info' },
-    { id: 5, day: 'Saturday', meal: 'BBQ Ribs & Sides', chef: 'Lee', status: 'Planned', type: 'info' },
-    { id: 6, day: 'Sunday', meal: 'Roast Dinner', chef: 'Sarah', status: 'Planned', type: 'info' }
+    { id: 5, day: 'Saturday', meal: 'BBQ Ribs & Sides', chef: 'Family', status: 'Planned', type: 'info' },
+    { id: 6, day: 'Sunday', meal: 'Sunday Roast', chef: 'Family', status: 'Planned', type: 'info' }
   ]);
 
   // Selected Meal for Editing State
@@ -157,26 +222,55 @@ export default function Calendar() {
     return cells;
   }, [firstDayOfMonth, prevMonthDays, totalDaysInMonth, month, year]);
 
-  // Add Event Handler
-  const handleAddEventSubmit = (e) => {
+  // Add Real Event to Firestore Collection `calendarEvents`
+  const handleAddEventSubmit = async (e) => {
     e.preventDefault();
-    if (!newEventTitle || !newEventDate) return;
+    if (!newEventTitle.trim() || !newEventDate || !activeFamilyId) {
+      showWarning('Please enter an event title and scheduled date.');
+      return;
+    }
 
-    const newEvt = {
-      id: Date.now(),
-      title: newEventTitle,
-      type: newEventType,
-      time: newEventTime || '12:00'
-    };
+    setSavingEvent(true);
+    const user = auth.currentUser;
 
-    setEvents((prev) => ({
-      ...prev,
-      [newEventDate]: [...(prev[newEventDate] || []), newEvt]
-    }));
+    try {
+      await addDoc(collection(db, 'calendarEvents'), {
+        title: newEventTitle.trim(),
+        date: newEventDate, // YYYY-MM-DD
+        time: newEventTime || '10:00',
+        type: newEventType,
+        familyId: activeFamilyId,
+        FamilyID: activeFamilyId,
+        createdBy: currentUser?.uid || user?.uid || '',
+        createdByName: userProfile?.fullName || user?.displayName || 'Family Member',
+        createdAt: serverTimestamp(),
+      });
 
-    showSuccess(`Added event "${newEventTitle}" for ${newEventDate}! 📅`);
-    setNewEventTitle('');
-    setIsEventModalOpen(false);
+      showSuccess(`Event "${newEventTitle.trim()}" scheduled for ${newEventDate}! 📅`);
+      setNewEventTitle('');
+      setIsEventModalOpen(false);
+    } catch (err) {
+      console.error('Error scheduling event:', err);
+      showError('Failed to save event: ' + err.message);
+    } finally {
+      setSavingEvent(false);
+    }
+  };
+
+  // Delete Event from Firestore
+  const handleDeleteEvent = async (eventId, title) => {
+    if (!window.confirm(`Delete event "${title}"?`)) return;
+
+    setDeletingEventId(eventId);
+    try {
+      await deleteDoc(doc(db, 'calendarEvents', eventId));
+      showSuccess(`Event "${title}" deleted.`);
+    } catch (err) {
+      console.error('Error deleting event:', err);
+      showError('Failed to delete event: ' + err.message);
+    } finally {
+      setDeletingEventId(null);
+    }
   };
 
   // Open Edit Meal Modal
@@ -229,11 +323,9 @@ export default function Calendar() {
   const currentMinute = currentTime.getMinutes();
   const isViewingTodayOnTimeline = selectedDateKey === todayKey;
 
-  // Timeline range is 6:00 to 24:00 (18 hours = 1080 minutes)
   const totalTimelineMinutes = 18 * 60;
   const currentMinutesFromStart = (currentHour - 6) * 60 + currentMinute;
   const clampedMinuteRatio = Math.max(0, Math.min(1, currentMinutesFromStart / totalTimelineMinutes));
-  // Total container height is 18 * 60px = 1080px
   const timelineIndicatorTopPx = clampedMinuteRatio * 1080;
 
   const liveClockFormatted = currentTime.toLocaleTimeString([], {
@@ -247,6 +339,8 @@ export default function Calendar() {
     month: 'short',
     day: 'numeric'
   });
+
+  const selectedDateEvents = eventsByDate[selectedDateKey] || [];
 
   return (
     <motion.div
@@ -268,9 +362,15 @@ export default function Calendar() {
               pulse
             />
             <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                <span className="badge success">Live Household Calendar</span>
+                <span style={{ fontSize: '12px', color: 'var(--text-secondary, #757575)' }}>
+                  Family: <strong style={{ color: 'var(--color-primary, #2E7D32)' }}>{activeFamilyId}</strong>
+                </span>
+              </div>
               <h1 className="calendar-heading">Family Calendar & Schedule</h1>
               <p className="calendar-subheading">
-                Coordinate family events, deadlines, dinners, and real-time agenda.
+                Coordinate domestic events, appointments, dinners, and real-time family agenda.
               </p>
             </div>
           </div>
@@ -308,6 +408,60 @@ export default function Calendar() {
             </div>
           </div>
         </header>
+
+        {/* Global Empty State Banner if NO family events exist anywhere in the calendar */}
+        {allEventsList.length === 0 && (
+          <div
+            style={{
+              padding: '24px 20px',
+              borderRadius: '16px',
+              backgroundColor: 'var(--bg-surface, #FFFFFF)',
+              border: '1px dashed var(--border-color, #E2E8F0)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '16px',
+              marginBottom: '20px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+              <div
+                style={{
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '12px',
+                  backgroundColor: 'rgba(46, 125, 50, 0.1)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--color-primary, #2E7D32)',
+                }}
+              >
+                <CalendarX size={22} />
+              </div>
+              <div>
+                <h3 style={{ margin: '0 0 2px 0', fontSize: '15px', fontWeight: 700, color: 'var(--text-primary, #212121)' }}>
+                  No upcoming family events. Click 'Add Event' to schedule.
+                </h3>
+                <p style={{ margin: 0, fontSize: '12.5px', color: 'var(--text-secondary, #757575)' }}>
+                  All mock appointments have been cleared. Schedule genuine family dinners, medical visits, and school practices.
+                </p>
+              </div>
+            </div>
+
+            <motion.button
+              whileTap={{ scale: 0.95 }}
+              onClick={() => {
+                setNewEventDate(selectedDateKey || todayKey);
+                setIsEventModalOpen(true);
+              }}
+              className="primary-button"
+            >
+              <Plus size={16} /> Add Event
+            </motion.button>
+          </div>
+        )}
 
         {/* =========================================================================
             VIEW 1: MONTH GRID VIEW
@@ -355,7 +509,7 @@ export default function Calendar() {
 
               <div className="calendar-grid">
                 {gridCells.map((cell, idx) => {
-                  const dayEvents = cell.dateKey ? events[cell.dateKey] || [] : [];
+                  const dayEvents = cell.dateKey ? eventsByDate[cell.dateKey] || [] : [];
                   const isSelected = cell.dateKey === selectedDateKey;
                   const isToday = cell.dateKey === todayKey;
 
@@ -379,7 +533,7 @@ export default function Calendar() {
                       </div>
 
                       {dayEvents.map((evt) => (
-                        <div key={evt.id || evt.title} className={`event-pill ${evt.type}`}>
+                        <div key={evt.id} className={`event-pill ${evt.type || 'info'}`}>
                           <span>{evt.time ? `${evt.time}` : '•'}</span>
                           <span>{evt.title}</span>
                         </div>
@@ -403,10 +557,15 @@ export default function Calendar() {
               </div>
 
               <div style={{ minHeight: '180px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {(events[selectedDateKey] || []).length === 0 ? (
+                {selectedDateEvents.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '36px 12px', color: 'var(--text-secondary, #757575)' }}>
-                    <CalendarIcon size={32} style={{ opacity: 0.4, marginBottom: '8px' }} />
-                    <p style={{ margin: 0, fontSize: '14px' }}>No events planned for this date.</p>
+                    <CalendarX size={32} style={{ opacity: 0.4, marginBottom: '8px' }} />
+                    <p style={{ margin: '0 0 4px 0', fontSize: '14px', fontWeight: 600, color: 'var(--text-primary, #212121)' }}>
+                      No events scheduled for this day
+                    </p>
+                    <p style={{ margin: 0, fontSize: '12px' }}>
+                      Click 'Add Event' below to schedule an appointment.
+                    </p>
                     <button
                       className="secondary-button"
                       style={{ marginTop: '14px' }}
@@ -415,19 +574,37 @@ export default function Calendar() {
                         setIsEventModalOpen(true);
                       }}
                     >
-                      <Plus size={14} /> Schedule an Event
+                      <Plus size={14} /> Add Event
                     </button>
                   </div>
                 ) : (
-                  (events[selectedDateKey] || []).map((item) => (
-                    <div key={item.id || item.title} className="meal-row">
+                  selectedDateEvents.map((item) => (
+                    <div key={item.id} className="meal-row">
                       <div className="meal-info">
                         <span className="meal-day" style={{ color: 'var(--color-primary, #2E7D32)' }}>
                           {item.time || 'All Day'}
                         </span>
                         <span className="meal-title">{item.title}</span>
                       </div>
-                      <span className={`badge ${item.type}`}>{item.type}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span className={`badge ${item.type || 'info'}`}>{item.type || 'Info'}</span>
+                        <button
+                          onClick={() => handleDeleteEvent(item.id, item.title)}
+                          disabled={deletingEventId === item.id}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            cursor: 'pointer',
+                            color: '#EF4444',
+                            padding: '4px',
+                            display: 'flex',
+                          }}
+                          title="Delete event"
+                          aria-label={`Delete event ${item.title}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -502,7 +679,7 @@ export default function Calendar() {
 
               {/* 18 Hour Rows (06:00 to 23:00) */}
               {timelineHours.map((slot) => {
-                const dayEvts = events[selectedDateKey] || [];
+                const dayEvts = eventsByDate[selectedDateKey] || [];
                 const matchingEvents = dayEvts.filter((evt) => {
                   if (!evt.time) return false;
                   const evtHour = parseInt(evt.time.split(':')[0], 10);
@@ -514,9 +691,23 @@ export default function Calendar() {
                     <span className="hour-slot-label">{slot.displayLabel}</span>
                     <div className="hour-slot-events">
                       {matchingEvents.map((evt) => (
-                        <div key={evt.id || evt.title} className={`timeline-event-card ${evt.type}`}>
+                        <div key={evt.id} className={`timeline-event-card ${evt.type || 'info'}`}>
                           <span>🕒 {evt.time}</span>
                           <span>{evt.title}</span>
+                          <button
+                            onClick={() => handleDeleteEvent(evt.id, evt.title)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              color: '#EF4444',
+                              cursor: 'pointer',
+                              padding: '2px',
+                              marginLeft: 'auto',
+                            }}
+                            title="Delete event"
+                          >
+                            <Trash2 size={13} />
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -563,7 +754,7 @@ export default function Calendar() {
                 <Sparkles size={18} color="var(--color-primary, #2E7D32)" />
               </div>
               <p style={{ fontSize: '14px', color: 'var(--text-secondary, #757575)', lineHeight: 1.6 }}>
-                Assign chores or meal prep tasks to children or partners on the Chores page to earn completion badges!
+                Assign chores or meal prep tasks to children or partners on the Chores page to earn completion reward points!
               </p>
               <button
                 className="primary-button"
@@ -591,14 +782,24 @@ export default function Calendar() {
               className="modal-container"
               onClick={(e) => e.stopPropagation()}
             >
-              <h2 className="modal-title">Schedule Family Event</h2>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+                <h2 className="modal-title" style={{ margin: 0 }}>Schedule Family Event</h2>
+                <button
+                  type="button"
+                  onClick={() => setIsEventModalOpen(false)}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-secondary, #757575)', cursor: 'pointer' }}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
               <form onSubmit={handleAddEventSubmit}>
                 <div className="form-group">
-                  <label className="form-label">Event Title</label>
+                  <label className="form-label">Event Title *</label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g., Doctor Appointment, Soccer Finals"
+                    placeholder="e.g. Pediatric Dentist Appointment, Soccer Championship"
                     value={newEventTitle}
                     onChange={(e) => setNewEventTitle(e.target.value)}
                     required
@@ -607,7 +808,7 @@ export default function Calendar() {
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                   <div className="form-group">
-                    <label className="form-label">Date</label>
+                    <label className="form-label">Date *</label>
                     <input
                       type="date"
                       className="form-input"
@@ -650,8 +851,8 @@ export default function Calendar() {
                   >
                     Cancel
                   </button>
-                  <motion.button whileTap={{ scale: 0.95 }} type="submit" className="primary-button">
-                    Save Event
+                  <motion.button whileTap={{ scale: 0.95 }} type="submit" disabled={savingEvent} className="primary-button">
+                    {savingEvent ? 'Saving...' : 'Save Event'}
                   </motion.button>
                 </div>
               </form>
@@ -673,7 +874,17 @@ export default function Calendar() {
               className="modal-container"
               onClick={(e) => e.stopPropagation()}
             >
-              <h2 className="modal-title">Edit Dinner: {weeklyMeals[selectedMealIndex]?.day}</h2>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+                <h2 className="modal-title" style={{ margin: 0 }}>Edit Dinner: {weeklyMeals[selectedMealIndex]?.day}</h2>
+                <button
+                  type="button"
+                  onClick={() => setIsMealModalOpen(false)}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-secondary, #757575)', cursor: 'pointer' }}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
               <form onSubmit={handleSaveMealSubmit}>
                 <div className="form-group">
                   <label className="form-label">Day</label>
@@ -746,4 +957,3 @@ export default function Calendar() {
     </motion.div>
   );
 }
-

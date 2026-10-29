@@ -55,7 +55,7 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'fullName', 'avatarBadge', 'settings', 'updatedAt', 'privacyConsent', 
             'photoURL', 'points', 'rewardPoints', 'streak', 'completedChoresCount', 
-            'familyId', 'FamilyID'
+            'familyId', 'FamilyID', 'currentLocation'
           ]) ||
           (resource.data.familyId == null && request.resource.data.role == 'Admin')
         ) ||
@@ -129,13 +129,25 @@ service cloud.firestore {
       );
 
       allow update: if isAuthenticated() && (
-        isFamilyMember(resource.data.familyId) ||
+        isFamilyMember(resource.data.familyId) || 
         isFamilyMember(resource.data.FamilyID)
       );
 
       allow delete: if isAuthenticated() && (
         isFamilyAdmin(resource.data.familyId) ||
         isFamilyAdmin(resource.data.FamilyID)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // REWARD REDEMPTIONS (pointRedemptions)
+    // -------------------------------------------------------------------------
+    match /pointRedemptions/{redemptionId} {
+      allow read, write: if isAuthenticated() && (
+        isFamilyMember(resource.data.familyId) ||
+        isFamilyMember(resource.data.FamilyID) ||
+        isFamilyMember(request.resource.data.familyId) ||
+        isFamilyMember(request.resource.data.FamilyID)
       );
     }
 
@@ -162,8 +174,17 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // EXPENSES & CHILD BUDGETS (Tenant Isolated)
+    // TRANSACTIONS & DOMESTIC EXPENSES (transactions & expenses)
     // -------------------------------------------------------------------------
+    match /transactions/{transactionId} {
+      allow read, write: if isAuthenticated() && (
+        isFamilyMember(resource.data.familyId) || 
+        isFamilyMember(resource.data.FamilyID) ||
+        isFamilyMember(request.resource.data.familyId) ||
+        isFamilyMember(request.resource.data.FamilyID)
+      );
+    }
+
     match /expenses/{expenseId} {
       allow read, write: if isAuthenticated() && (
         isFamilyMember(resource.data.familyId) || 
@@ -177,6 +198,42 @@ service cloud.firestore {
       allow read, write: if isAuthenticated() && (
         isFamilyMember(resource.data.familyId) ||
         isFamilyMember(request.resource.data.familyId)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // SAFE ZONES (safeZones)
+    // -------------------------------------------------------------------------
+    match /safeZones/{zoneId} {
+      allow read, write: if isAuthenticated() && (
+        isFamilyMember(resource.data.familyId) || 
+        isFamilyMember(resource.data.FamilyID) ||
+        isFamilyMember(request.resource.data.familyId) ||
+        isFamilyMember(request.resource.data.FamilyID)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // CALENDAR EVENTS (calendarEvents)
+    // -------------------------------------------------------------------------
+    match /calendarEvents/{eventId} {
+      allow read, write: if isAuthenticated() && (
+        isFamilyMember(resource.data.familyId) || 
+        isFamilyMember(resource.data.FamilyID) ||
+        isFamilyMember(request.resource.data.familyId) ||
+        isFamilyMember(request.resource.data.FamilyID)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // LOCATION LOGS (LocationLog)
+    // -------------------------------------------------------------------------
+    match /LocationLog/{logId} {
+      allow read, write: if isAuthenticated() && (
+        isFamilyMember(resource.data.familyId) || 
+        isFamilyMember(resource.data.FamilyID) ||
+        isFamilyMember(request.resource.data.familyId) ||
+        isFamilyMember(request.resource.data.FamilyID)
       );
     }
   }
